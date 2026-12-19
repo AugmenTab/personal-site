@@ -1,6 +1,10 @@
 # ADR 0002 — Homepage composition (Phase 03)
 
 **Status:** accepted for owner review, 2026-11-15
+**Amended:** 2026-12-19 by [ADR 0005](0005-publication-mode.md). The
+named Black teaser (decision 2) and its excerpt were removed; Black is an
+ordinary featured card, and `homeContent` now also takes the publication
+mode.
 **Context:** Phase 03 completes the scrolling homepage on top of the Phase 02
 content pipeline ([ADR 0001](0001-content-pipeline.md)).
 

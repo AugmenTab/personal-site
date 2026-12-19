@@ -11,13 +11,19 @@ production. Checks:
            file the pages reference, content types, the 404 page and status,
            trailing-slash redirects without loops, security headers (exactly
            the packaged _headers with --headers), no immutable caching, and
-           no source, marker or provider-file leakage
+           no source, marker or provider-file leakage; sections the
+           sitemap does not list (Work, Writing) answer 404
   HTML     titles, meta descriptions, canonical and og:url origins, internal
            links and fragments, the Contact anchor, every published project
            linked from Work
-  Browser  (Playwright, if installed) navigation, Work search and filters,
-           the compact project index, the no-JavaScript experience, desktop
-           and phone widths, console errors and CSP violations
+  Browser  (Playwright, if installed) the same-page Contact link, résumé
+           links opening in a new tab, no links to withheld sections, Work
+           search and filters and the compact project index (when Work is
+           published), the no-JavaScript experience, desktop and phone
+           widths, console errors and CSP violations
+
+What is checked follows the sitemap, so the same tests serve both
+publication modes (README "Publication mode").
 
 Exits 1 with a list of failures, 0 when every check passes.
 """
@@ -57,6 +63,15 @@ LEAK_PATHS = [
     "/design/visual-direction.md", "/.local/", "/stack.yaml",
 ]
 LEAK_MARKERS = ["/Users/", "/home/", "/stack-root", ".stack-work", "CLOUDFLARE_API_TOKEN"]
+
+# Sections that may be withheld by the publication mode, with paths that
+# must then answer 404 (the section's index, a real project's page and the
+# section's script or media).
+WITHHELD_PROBES = {
+    "/work/": ["/work/", "/work/black/", "/work/brigid/", "/assets/scripts/work-filter.js",
+               "/media/projects/black/card.svg"],
+    "/writing/": ["/writing/"],
+}
 
 REQUIRED_HEADERS = {
     "content-security-policy": None,  # exact value checked with --headers
@@ -278,9 +293,15 @@ def http_checks(base, args, failures, report):
     report["notFound"] = missing.status
 
     # Trailing slashes: one redirect to the canonical form, never a loop.
+    # Only published pages are probed (the sitemap says which sections exist).
+    redirect_cases = [("/about", "/about/"), ("/index.html", "/")]
+    if "/work/" in pages:
+        redirect_cases += [("/work", "/work/"), ("/work/index.html", "/work/")]
+        project = next((p for p in sorted(pages) if re.fullmatch(r"/work/[a-z0-9-]+/", p)), None)
+        if project:
+            redirect_cases.append((project.rstrip("/"), project))
     redirects = {}
-    for path, target in [("/work", "/work/"), ("/about", "/about/"), ("/work/black", "/work/black/"),
-                         ("/index.html", "/"), ("/work/index.html", "/work/")]:
+    for path, target in redirect_cases:
         hops, current = [], path
         for _ in range(5):
             r = fetch(base, current)
@@ -302,6 +323,20 @@ def http_checks(base, args, failures, report):
         if r.status != 404:
             failures.append(f"{path}: HTTP {r.status} (must not be served)")
     report["leakProbes"] = leaks
+
+    # Withheld sections: a section absent from the sitemap must not be
+    # served at all (the Coming Soon publication mode withholds Work and
+    # Writing). This checks what the edge serves, not only what is linked.
+    withheld = {}
+    for section, probes in WITHHELD_PROBES.items():
+        if section in pages:
+            continue
+        for path in probes:
+            r = fetch(base, path)
+            withheld[path] = r.status
+            if r.status != 404:
+                failures.append(f"{path}: HTTP {r.status}, but {section} is not published (must be 404)")
+    report["withheldProbes"] = withheld
     report["cacheControl"] = {p: fetch(base, p).header("cache-control") for p in ("/", "/assets/styles/site.css")}
     report["headersOnHome"] = {k: fetch(base, "/").header(k) for k in list(REQUIRED_HEADERS) + ["cross-origin-opener-policy", "cache-control", "etag"]}
     return parsed_pages
@@ -348,6 +383,52 @@ document.addEventListener('securitypolicyviolation', e =>
 COOP_INSECURE = "The Cross-Origin-Opener-Policy header has been ignored, because the URL's origin was untrustworthy"
 
 
+def contact_and_resume_checks(context, page, failures, results):
+    """On the homepage: the nav's Contact link scrolls to this page's own
+    footer section, and every résumé link opens the PDF in a new tab."""
+    page.click(".site-nav a[href='#contact']")
+    page.wait_for_timeout(600)
+    in_view = page.evaluate(
+        "(() => { const r = document.getElementById('contact').getBoundingClientRect();"
+        " return r.top < window.innerHeight && r.bottom > 0; })()")
+    hash_ = page.evaluate("location.hash")
+    path = page.evaluate("location.pathname")
+    resume = page.evaluate(
+        "[...document.querySelectorAll(\"a[href='/resume.pdf']\")].map(a => [a.target, a.rel])")
+    results["contact"] = {"hash": hash_, "path": path, "inView": in_view}
+    results["resumeLinks"] = resume
+    if hash_ != "#contact" or path != "/" or not in_view:
+        failures.append(f"browser: Contact did not reach this page's #contact {results['contact']}")
+    bad = [r for r in resume if r[0] != "_blank" or "noopener" not in r[1].split()]
+    if bad:
+        failures.append(f"browser: résumé links that do not open safely in a new tab: {bad}")
+    if resume:
+        page.evaluate("window.scrollTo(0, 0)")
+        # Headless Chromium hands a PDF navigation to the download manager, so
+        # the new tab's own URL can stay empty: what proves the tab opened the
+        # résumé is the navigation request it made.
+        requested = []
+        listener = lambda request: requested.append(request.url) if request.is_navigation_request() else None  # noqa: E731
+        context.on("request", listener)
+        try:
+            with context.expect_page(timeout=10000) as opened:
+                page.click(".site-nav a[href='/resume.pdf']")
+            popup = opened.value
+            deadline = time.monotonic() + 10
+            while not any(u.endswith("/resume.pdf") for u in requested) and time.monotonic() < deadline:
+                popup.wait_for_timeout(100)
+            results["resumeOpened"] = next((u for u in requested if u.endswith("/resume.pdf")), popup.url)
+            if not results["resumeOpened"].endswith("/resume.pdf"):
+                failures.append(f"browser: the new tab did not load the résumé (requests: {requested})")
+            popup.close()
+        except Exception as err:  # noqa: BLE001 - no new tab is a smoke failure
+            failures.append(f"browser: the résumé link did not open a new tab ({type(err).__name__})")
+        finally:
+            context.remove_listener("request", listener)
+        if page.evaluate("location.pathname") != "/":
+            failures.append("browser: following the résumé navigated away from the page")
+
+
 def browser_checks(base, pages, failures, report):
     try:
         from playwright.sync_api import sync_playwright
@@ -384,6 +465,13 @@ def browser_checks(base, pages, failures, report):
             page = context.new_page()
             page.goto(base, wait_until="networkidle")
             if name == "desktop":
+                contact_and_resume_checks(context, page, failures, results)
+            if name == "desktop" and "/work/" not in pages:
+                work_links = page.locator("a[href^='/work/'], a[href^='/writing/']").count()
+                results["withheldLinks"] = work_links
+                if work_links:
+                    failures.append(f"browser: {work_links} link(s) to withheld Work or Writing pages")
+            elif name == "desktop":
                 page.click(".site-nav a[href='/work/']")
                 page.wait_for_load_state("networkidle")
                 if urllib.parse.urlparse(page.url).path != "/work/":
@@ -418,11 +506,15 @@ def browser_checks(base, pages, failures, report):
 
         context = browser.new_context(viewport={"width": 1440, "height": 900}, java_script_enabled=False)
         page = context.new_page()
-        page.goto(urllib.parse.urljoin(base, "/work/"), wait_until="networkidle")
-        cards = page.evaluate("[...document.querySelectorAll('li.work__item[data-search]')].filter(e => e.offsetParent !== null).length")
-        controls = page.evaluate("[...document.querySelectorAll('.work-filter input, .work-filter button')].filter(e => e.offsetParent !== null).length")
+        cards = controls = 0
+        if "/work/" in pages:
+            page.goto(urllib.parse.urljoin(base, "/work/"), wait_until="networkidle")
+            cards = page.evaluate("[...document.querySelectorAll('li.work__item[data-search]')].filter(e => e.offsetParent !== null).length")
+            controls = page.evaluate("[...document.querySelectorAll('.work-filter input, .work-filter button')].filter(e => e.offsetParent !== null).length")
         page.goto(base, wait_until="networkidle")
-        sections = page.evaluate("[...document.querySelectorAll('main section[id]')].map(s => s.id)")
+        # Contact is the shared footer's section (since the prelaunch layout
+        # corrections), so sections are collected from the whole document.
+        sections = page.evaluate("[...document.querySelectorAll('section[id]')].map(s => s.id)")
         results["noJavaScript"] = {"workCards": cards, "visibleControls": controls, "homeSections": sections}
         expected_cards = len([p for p in pages if re.fullmatch(r"/work/[a-z0-9-]+/", p)])
         if cards != expected_cards or controls or "contact" not in sections:
@@ -467,8 +559,9 @@ def main(argv):
              f"  404 status: {report.get('notFound')}",
              f"  redirects: {json.dumps(report.get('redirects', {}))}",
              f"  leak probes: {sum(1 for s in report.get('leakProbes', {}).values() if s == 404)}/{len(LEAK_PATHS)} answered 404",
+             f"  withheld-section probes: {json.dumps(report.get('withheldProbes', {}))}",
              f"  headers on /: {json.dumps(report.get('headersOnHome', {}), indent=None)}",
-             f"  browser: {'skipped' if args.no_browser else json.dumps({k: v for k, v in report.get('browser', {}).items() if k in ('workFilter', 'compactIndex', 'noJavaScript')}) if isinstance(report.get('browser'), dict) else report.get('browser')}"]
+             f"  browser: {'skipped' if args.no_browser else json.dumps({k: v for k, v in report.get('browser', {}).items() if k in ('workFilter', 'compactIndex', 'noJavaScript', 'contact', 'resumeLinks', 'resumeOpened', 'withheldLinks')}) if isinstance(report.get('browser'), dict) else report.get('browser')}"]
     lines += ["FAILED:"] + [f"  - {f}" for f in failures] if failures else ["PASS: every smoke check passed"]
     text = "\n".join(lines)
     print(text)

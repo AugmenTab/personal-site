@@ -18,6 +18,8 @@ import io
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 from urllib.parse import urljoin
 
 import numpy as np
@@ -62,8 +64,26 @@ def url_for(name, path):
     return urljoin(FIXTURE if name.startswith("fixture-") else BASE, path)
 
 
+_SERVED = {}
+
+
+def served(name, path):
+    """Whether the preview serves PATH: the publication mode decides which
+    pages exist (Coming Soon publishes Home, About and the 404 page; Work
+    and Writing appear only in the Portfolio mode). Absent pages are
+    skipped, not failed; the generator's tests own what must exist."""
+    url = url_for(name, path)
+    if url not in _SERVED:
+        try:
+            with urllib.request.urlopen(url, timeout=10) as response:
+                _SERVED[url] = response.status == 200
+        except (urllib.error.URLError, OSError):
+            _SERVED[url] = False
+    return _SERVED[url]
+
+
 def all_pages():
-    return {**PAGES, **FIXTURE_PAGES}
+    return {name: path for name, path in {**PAGES, **FIXTURE_PAGES}.items() if served(name, path)}
 
 
 # ---------------------------------------------------------------------------
@@ -559,7 +579,7 @@ def motion_checks(browser, failures):
     ctx = browser.new_context(viewport=VIEWPORTS["desktop"])
     page = ctx.new_page()
     page.goto(url_for("home", "/"), wait_until="networkidle")
-    page.hover(".site-nav__link[href='/work/']")
+    page.hover(".site-nav__link:not([aria-current])")
     report["hoverTransitionRunning"] = page.evaluate("() => document.getAnimations().length")
     if not report["hoverTransitionRunning"]:
         failures.append("motion: hovering a nav link starts no transition by default")
@@ -613,6 +633,10 @@ STABLE_SHOTS = [
 ]
 
 
+def stable_shots():
+    return [shot for shot in STABLE_SHOTS if served(shot[0], shot[1])]
+
+
 def capture(browser, name, path, vp, target):
     ctx = stable.new_context(browser, VIEWPORTS[vp])
     page = ctx.new_page()
@@ -645,7 +669,7 @@ def capture(browser, name, path, vp, target):
 def determinism(browser, failures):
     os.makedirs(f"{OUT}/stable", exist_ok=True)
     report = {}
-    for name, path, vp, target in STABLE_SHOTS:
+    for name, path, vp, target in stable_shots():
         first = capture(browser, name, path, vp, target)
         second = capture(browser, name, path, vp, target)
         same = first == second

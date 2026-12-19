@@ -1,0 +1,15 @@
+# GitHub Actions only: layered over compose.yaml by the workflow
+# (COMPOSE_FILE in .github/workflows/site.yml), never used locally.
+#
+# The Stack root (GHC package databases, the resolver snapshot and Brigid's
+# build) becomes a directory on the runner instead of a Docker named volume,
+# so actions/cache can restore and save it. Its contents are exactly what a
+# cold build produces from the pinned Dockerfile, stack.yaml and
+# stack.yaml.lock; only pushes to main save it (see the workflow).
+volumes:
+  stack-root:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${STACK_ROOT_DIR:?STACK_ROOT_DIR is set by the workflow}

@@ -29,6 +29,7 @@ module Site.Build
   , CheckReport (..)
   , BuildReport (..)
   , loadSite
+  , loadSiteWith
   , checkSite
   , buildSite
   , renderSite
@@ -52,11 +53,11 @@ import System.FilePath (dropTrailingPathSeparator, joinPath, splitDirectories, t
 import Site.Assets (Asset, assetPath)
 import Site.Content.Load (ContentError, loadContent)
 import Site.Content.Types (MediaFile (..))
-import Site.Definition (siteFrom)
+import Site.Definition (siteFromSettings)
 import Site.Layout (renderPage)
 import Site.Manifest (Entry (..), Manifest, ManifestError, Source (..), manifestAssets, manifestEntries, manifestMedia, manifestPages, mkManifestWith)
 import Site.Page (GeneratedFile (..), Page (..), Site (..))
-import Site.Settings (ownerSettings, settingsProblems)
+import Site.Settings (Settings, ownerSettings, settingsProblems)
 import Site.Path (OutputPath, isWithin, mkOutputPath, outputFilePath, resolveUnder)
 import Site.Source (SourceProblem (..), describeSourceProblem, sourceFileProblem)
 import Site.Routes (Route)
@@ -149,14 +150,20 @@ data BuildReport =
     }
 
 -- | Load and validate @content/@ under the source root, and derive the
--- site from it. Throws 'InvalidContent' with every content problem found.
+-- production site from it (the owner's settings and publication mode).
+-- Throws 'InvalidContent' with every content problem found.
 loadSite :: FilePath -> IO Site
-loadSite root = do
-  case settingsProblems ownerSettings of
+loadSite = loadSiteWith ownerSettings
+
+-- | 'loadSite' with explicit settings, e.g. another publication mode
+-- (tests). The settings are validated exactly as the owner's are.
+loadSiteWith :: Settings -> FilePath -> IO Site
+loadSiteWith settings root = do
+  case settingsProblems settings of
     [] -> pure ()
     problems -> throwIO (InvalidSettings problems)
   loaded <- loadContent root
-  either (throwIO . InvalidContent) (pure . siteFrom) loaded
+  either (throwIO . InvalidContent) (pure . siteFromSettings settings) loaded
 
 -- | Render every page, in manifest (output path) order.
 renderSite :: Site -> Manifest -> [(Route, OutputPath, LBS.ByteString)]

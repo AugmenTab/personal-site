@@ -1,46 +1,47 @@
 {-# LANGUAGE DataKinds #-}
 
--- | The homepage: the approved Phase 00 arrival, then a scrolling
--- composition that grows quieter as it goes (Phase 03):
+-- | The homepage: the approved Phase 00 arrival, then what the publication
+-- mode ("Site.Settings") publishes.
 --
--- 1. the cinematic stage: hero and the static Black teaser, over the
---    reconstructed artwork;
--- 2. Selected Work: the remaining featured projects, from content;
+-- __Coming Soon__ (the minimal launch):
+--
+-- 1. the cinematic stage: the hero and, in the place the Black teaser used
+--    to occupy, a restrained Coming Soon section with links to the résumé
+--    and the Contact section, over the reconstructed artwork.
+--
+-- __Portfolio__ (a scrolling composition that grows quieter as it goes):
+--
+-- 1. the cinematic stage: the hero, over the reconstructed artwork;
+-- 2. Selected Work: the featured projects, from content (@featured_order@);
 -- 3. Engineering Philosophy: a short typographic statement;
--- 4. Writing: recent published articles, only when there are any;
--- 5. Contact (Phase 05): a short invitation and the verified destinations.
---    The personal profile is the About page; the two are separate.
+-- 4. Writing: recent published articles, only when there are any.
 --
--- Everything shown about a project comes from its published content record
--- ("Site.Content.Types"); the only copy kept here is the introduction, the
--- Black teaser's differentiators, the philosophy and the contact invitation.
+-- There is no hard-coded project feature in either mode: what the homepage
+-- shows about a project comes from its published content record
+-- ("Site.Content.Types"), and featuring one is optional. Contact is not a
+-- section here: it is the shared footer of every page ("Site.Layout"). The
+-- personal profile is the About page.
+--
 -- Copy whose 'CopyStatus' is 'DraftCopy' awaits owner review (see README
 -- "Homepage copy").
 module Site.Pages.Home
   ( -- * The page
     page
   , HomeContent (..)
+  , PortfolioHome (..)
   , homeContent
     -- * Editorial copy (exported for review and tests)
   , CopyStatus (..)
   , Introduction (..)
   , introduction
+  , ComingSoonCopy (..)
+  , comingSoonCopy
   , Philosophy (..)
   , Principle (..)
   , philosophy
-  , Teaser (..)
-  , blackTeaser
-  , tokenText
-  , blackSlug
-  , blackExample
-  , BlackExample (..)
   , writingPreviewLimit
-  , ContactCopy (..)
-  , contactCopy
   ) where
 
-import Data.Char (isAlpha, isAlphaNum, isDigit, isUpper)
-import Data.List (find)
 import Data.List.NonEmpty qualified as NEL
 import Data.Text qualified as T
 import Integer (Positive)
@@ -53,47 +54,47 @@ import Brigid.Types qualified as B
 import Site.Assets qualified as Asset
 import Site.Components (HeadingLevel (..), decorativeImage, projectCard, sectionHeading)
 import Site.Content.Types
-import Site.Page (Layout (..), Page (..), SiteConfig (..))
-import Site.Routes (Route (About, Home, WorkDetail, WorkIndex, WritingArticle, WritingIndex), Slug, contactId, elementId, mkSlug, routeUrl)
-import Site.Settings (Settings (..), contactDisplay, contactHref, contactKind, contactLabel, contacts, ownerSettings)
+import Site.Layout (documentLinkAttributes, resumeNote)
+import Site.Page (CopyStatus (..), Layout (..), Page (..), SiteConfig (..))
+import Site.Routes (Route (About, Home, WorkIndex, WritingArticle, WritingIndex), contactId, elementId, routeUrl)
+import Site.Settings (Publication (..), Settings (..), ownerSettings)
 
 --------------------------------------------------------------------------------
 -- Content
 
--- | Whether a piece of homepage copy has been approved by the owner.
-data CopyStatus = DraftCopy | FinalCopy
-  deriving (Eq, Show)
+-- | What the homepage shows, derived from the publication mode and the
+-- loaded content.
+data HomeContent
+  = ComingSoonHome
+    -- ^ The hero and the Coming Soon section; nothing from content.
+  | PortfolioHome PortfolioHome
+    -- ^ The hero, then the sections drawn from published content.
 
--- | What the homepage shows, derived from the loaded content.
-data HomeContent =
-  HomeContent
-    { homeBlack :: Maybe Project
-      -- ^ Black's published record, if there is one: the teaser then links
-      -- to its page and shows its development status.
-    , homeSelected :: [Project]
-      -- ^ Published featured projects in featured order, without the one
-      -- the Black teaser already presents.
-    , homeArticles :: [Article]
+data PortfolioHome =
+  PortfolioHomeSections
+    { portfolioSelected :: [Project]
+      -- ^ Published featured projects, in featured order.
+    , portfolioArticles :: [Article]
       -- ^ The most recent published articles (at most 'writingPreviewLimit').
     }
-
--- | The slug of the project the teaser presents.
-blackSlug :: Slug
-blackSlug = either (error . show) id (mkSlug "black")
 
 -- | How many articles the Writing preview lists.
 writingPreviewLimit :: Int
 writingPreviewLimit = 3
 
 -- | The homepage's view of the content. Publication filtering and ordering
--- come from "Site.Content.Types"; nothing here re-sorts or re-filters.
-homeContent :: Content -> HomeContent
-homeContent content =
-  HomeContent
-    { homeBlack = find ((== blackSlug) . projectSlug) (publishedProjects content)
-    , homeSelected = filter ((/= blackSlug) . projectSlug) (featuredProjects content)
-    , homeArticles = take writingPreviewLimit (publishedArticles content)
-    }
+-- come from "Site.Content.Types"; nothing here re-sorts or re-filters. The
+-- Coming Soon homepage draws nothing from content.
+homeContent :: Publication -> Content -> HomeContent
+homeContent publication content =
+  case publication of
+    ComingSoon -> ComingSoonHome
+    Portfolio ->
+      PortfolioHome
+        PortfolioHomeSections
+          { portfolioSelected = featuredProjects content
+          , portfolioArticles = take writingPreviewLimit (publishedArticles content)
+          }
 
 --------------------------------------------------------------------------------
 -- The page
@@ -106,14 +107,30 @@ page config home =
     , pageDescription = "Software engineer building programming languages, AI-assisted development tools, type-safe libraries, and deterministic simulations."
     , pageLayout = Stage
     , pageMain =
-        [ stage hasSelectedWork (homeBlack home) ]
-          <> [ selectedWork (homeSelected home) | hasSelectedWork ]
-          <> [ philosophySection ]
-          <> [ writingPreview (homeArticles home) | not (null (homeArticles home)) ]
-          <> [ contactSection (siteSettings config) ]
+        case home of
+          ComingSoonHome ->
+            [ stage NoPrimaryAction [ comingSoonSection (siteResumeUrl config) ] ]
+          PortfolioHome sections ->
+            let
+              selected = portfolioSelected sections
+              articles = portfolioArticles sections
+              primary =
+                case selected of
+                  [] -> ExploreWorkIndex
+                  _ -> ExploreSelectedWork
+            in
+              [ stage primary [] ]
+                <> foldMap (pure . selectedWork) (nonEmptyList selected)
+                <> [ philosophySection ]
+                <> foldMap (pure . writingPreview) (nonEmptyList articles)
     }
-  where
-    hasSelectedWork = not (null (homeSelected home))
+
+-- | The list, when it has at least one element.
+nonEmptyList :: [a] -> Maybe [a]
+nonEmptyList xs =
+  case xs of
+    [] -> Nothing
+    _ -> Just xs
 
 --------------------------------------------------------------------------------
 -- Introduction (hero copy)
@@ -143,35 +160,47 @@ introduction =
     }
 
 --------------------------------------------------------------------------------
--- Stage: hero and Black teaser
+-- Stage: hero (and, in the Coming Soon mode, the Coming Soon section)
+
+-- | The hero's primary call to action, beside the secondary "About me".
+data PrimaryAction
+  = ExploreSelectedWork
+    -- ^ Scroll to Selected Work on this page.
+  | ExploreWorkIndex
+    -- ^ Open the Work index (no featured projects to scroll to).
+  | NoPrimaryAction
+    -- ^ The Coming Soon mode: the section below the hero carries the
+    -- primary actions (the résumé and Contact).
 
 -- | The opening "stage": the approved render's artwork (eclipse, cloud banks,
 -- both architectural clusters, corner fans), reconstructed with all text and
 -- UI removed and cut into three feathered plates. At 1100px and wider they
 -- tile back into the original composition; narrower, the side plates slide
--- inward. One art layer sits behind both the hero and the Black teaser.
-stage :: Bool -> Maybe Project -> E.ChildHTML E.Main grandparent
-stage hasSelectedWork black =
+-- inward. One art layer sits behind the hero and whatever follows it on the
+-- stage.
+stage :: PrimaryAction -> [E.ChildHTML E.Division E.Main] -> E.ChildHTML E.Main grandparent
+stage primary following =
   E.div [ A.class_ "stage" ]
-    [ E.div [ A.class_ "stage__art", A.aria_hidden True ]
-        [ E.img
-            [ A.class_ "stage__plate stage__plate--centre"
-            , A.src (Asset.assetUrl Asset.heroPlateCentre)
-            , A.alt ""
-            , A.width (646 :: Positive)
-            , A.height (800 :: Positive)
-            , A.fetchpriority HTML.FetchHigh
-            ]
-        , decorativeImage "stage__plate stage__plate--left" Asset.heroPlateLeft 640 800
-        , decorativeImage "stage__plate stage__plate--right" Asset.heroPlateRight 640 800
-        , E.div [ A.class_ "stage__veil" ] []
-        ]
-    , hero hasSelectedWork
-    , blackFeature black
-    ]
+    ( [ E.div [ A.class_ "stage__art", A.aria_hidden True ]
+          [ E.img
+              [ A.class_ "stage__plate stage__plate--centre"
+              , A.src (Asset.assetUrl Asset.heroPlateCentre)
+              , A.alt ""
+              , A.width (646 :: Positive)
+              , A.height (800 :: Positive)
+              , A.fetchpriority HTML.FetchHigh
+              ]
+          , decorativeImage "stage__plate stage__plate--left" Asset.heroPlateLeft 640 800
+          , decorativeImage "stage__plate stage__plate--right" Asset.heroPlateRight 640 800
+          , E.div [ A.class_ "stage__veil" ] []
+          ]
+      , hero primary
+      ]
+        <> following
+    )
 
-hero :: Bool -> E.ChildHTML E.Division grandparent
-hero hasSelectedWork =
+hero :: PrimaryAction -> E.ChildHTML E.Division grandparent
+hero primary =
   E.section [ A.class_ "hero", A.id topId, A.aria_labelledby (NEL.singleton heroTitleId) ]
     [ E.div [ A.class_ "hero__content" ]
         [ E.p [ A.class_ "hero__role" ] [ E.text (introRole introduction) ]
@@ -186,181 +215,78 @@ hero hasSelectedWork =
             [ E.span [ A.class_ "hero__divider-diamond" ] [] ]
         , E.p [ A.class_ "hero__thesis" ] [ E.text (introThesis introduction) ]
         , E.ul [ A.class_ "hero__disciplines", A.aria_label "Areas of work" ]
-            (map (\d -> E.li [] [ E.text d ]) (introDisciplines introduction))
-        , -- The primary action leads to Selected Work (or the Work index
-          -- when there are no featured cards). The secondary action introduces
-          -- the author on the dedicated About page.
+            (fmap (\d -> E.li [] [ E.text d ]) (introDisciplines introduction))
+        , -- The primary action (Portfolio only) leads to Selected Work, or
+          -- the Work index when there are no featured cards. The secondary
+          -- action introduces the author on the dedicated About page.
           E.div [ A.class_ "hero__actions" ]
-            [ E.a
-                [ A.class_ "button button--primary"
-                , if hasSelectedWork then A.href selectedWorkId else A.href (routeUrl WorkIndex)
-                ]
-                [ E.span [ A.class_ "button__label" ] [ E.text "Explore selected work" ] ]
-            , E.a [ A.class_ "button button--secondary", A.href (routeUrl About) ]
-                [ E.span [ A.class_ "button__label" ] [ E.text "About me" ] ]
-            ]
-        ]
-    ]
-
--- | The Black teaser: a static presentation, never a compiler. No editor,
--- no buttons, no output; the only control is a link to the project page,
--- and only when that page is published.
-blackFeature :: Maybe Project -> E.ChildHTML E.Division grandparent
-blackFeature black =
-  E.section [ A.class_ "feature", A.id blackId, A.aria_labelledby (NEL.singleton blackTitleId) ]
-    [ E.div [ A.class_ "feature__frame" ]
-        [ E.div [ A.class_ "feature__intro" ]
-            ( [ E.p [ A.class_ "feature__kicker" ] [ E.text "Featured project · Programming language" ]
-              , E.div [ A.class_ "feature__heading" ]
-                  [ decorativeImage "feature__emblem" Asset.blackEmblem 64 64
-                  , E.h2 [ A.class_ "feature__title", A.id blackTitleId ] [ E.text "Black" ]
-                  ]
-              , E.p [ A.class_ "feature__summary" ] [ E.text (teaserSummary blackTeaser) ]
-              , E.ul [ A.class_ "feature__points" ]
-                  (map (\point -> E.li [] [ E.text point ]) (teaserPoints blackTeaser))
-              , E.p [ A.class_ "feature__status" ] [ E.text status ]
-              ]
-                <> [ E.a [ A.class_ "button button--primary feature__action", A.href (routeUrl (WorkDetail (projectSlug p))) ]
-                       [ E.span [ A.class_ "button__label" ] [ E.text "Explore Black" ] ]
-                   | Just p <- [black]
+            ( primaryAction primary
+                <> [ E.a [ A.class_ "button button--secondary", A.href (routeUrl About) ]
+                       [ E.span [ A.class_ "button__label" ] [ E.text "About me" ] ]
                    ]
             )
-        , E.figure [ A.class_ "feature__code" ]
-            [ E.div [ A.class_ "feature__code-bar", A.aria_hidden True ]
-                [ E.span [ A.class_ "feature__code-file" ] [ E.text (exampleFile blackExample) ]
-                , E.span [ A.class_ "feature__code-tag" ] [ E.text "Black · accepted by White" ]
-                ]
-            , E.pre [ A.class_ "feature__pre" ]
-                [ E.code [] (concatMap codeLine (map tokenizeLine (T.lines (exampleSource blackExample)))) ]
-            , E.figcaption [ A.class_ "feature__caption" ]
-                [ E.text "From the compiler’s conformance suite. Shown as text: nothing is compiled or run on this page." ]
-            ]
+        ]
+    ]
+
+primaryAction :: PrimaryAction -> [E.ChildHTML E.Division grandparent]
+primaryAction primary =
+  let
+    button target =
+      [ E.a [ A.class_ "button button--primary", target ]
+          [ E.span [ A.class_ "button__label" ] [ E.text "Explore selected work" ] ]
+      ]
+  in
+    case primary of
+      ExploreSelectedWork -> button (A.href selectedWorkId)
+      ExploreWorkIndex -> button (A.href (routeUrl WorkIndex))
+      NoPrimaryAction -> []
+
+--------------------------------------------------------------------------------
+-- Coming Soon
+
+-- | The Coming Soon section's copy.
+data ComingSoonCopy =
+  ComingSoonCopy
+    { comingSoonStatus :: CopyStatus
+    , comingSoonHeading :: T.Text
+    , comingSoonBody :: T.Text
+    }
+
+-- | Owner-approved launch copy.
+comingSoonCopy :: ComingSoonCopy
+comingSoonCopy =
+  ComingSoonCopy
+    { comingSoonStatus = FinalCopy
+    , comingSoonHeading = "More to come."
+    , comingSoonBody = "I’m preparing a selection of engineering projects and technical writing. In the meantime, you can find my résumé and contact details here."
+    }
+
+-- | A restrained, framed note in the Black teaser's former place on the
+-- stage: the heading, the body, and two actions. The résumé opens in a new
+-- tab (and is offered only when a résumé PDF is published, so the section
+-- never links to a missing file); Contact jumps to this page's footer.
+comingSoonSection :: Maybe B.RawURL -> E.ChildHTML E.Division grandparent
+comingSoonSection resume =
+  E.section [ A.class_ "coming-soon", A.id comingSoonId, A.aria_labelledby (NEL.singleton comingSoonTitleId) ]
+    [ E.div [ A.class_ "coming-soon__frame" ]
+        [ E.h2 [ A.class_ "coming-soon__title", A.id comingSoonTitleId ] [ E.text (comingSoonHeading comingSoonCopy) ]
+        , E.div [ A.class_ "coming-soon__rule", A.aria_hidden True ]
+            [ E.span [ A.class_ "coming-soon__rule-diamond" ] [] ]
+        , E.p [ A.class_ "coming-soon__body" ] [ E.text (comingSoonBody comingSoonCopy) ]
+        , E.div [ A.class_ "coming-soon__actions" ]
+            ( fmap resumeButton (maybe [] pure resume)
+                <> [ E.a [ A.class_ "button button--secondary", A.href contactId ]
+                       [ E.span [ A.class_ "button__label" ] [ E.text "Get in touch" ] ]
+                   ]
+            )
         ]
     ]
   where
-    status =
-      case black of
-        Just p -> developmentLabel (projectDevelopment p) <> " · Playground planned"
-        Nothing -> "Project page in preparation"
-
--- | The owner-approved teaser: project philosophy plus current, audited
--- compiler and toolchain capabilities (README "Homepage copy").
-data Teaser =
-  Teaser
-    { teaserStatus :: CopyStatus
-    , teaserSummary :: T.Text
-    , teaserPoints :: [T.Text]
-    }
-
-blackTeaser :: Teaser
-blackTeaser =
-  Teaser
-    { teaserStatus = FinalCopy
-    , teaserSummary = "An AI-first programming language that remains a pleasure to write by hand, with native compilation and tools for understanding and verifying what agents change."
-    , teaserPoints =
-        [ "Native compilation with checked arithmetic and limited contracts"
-        , "Semantic snapshots and structured change analysis for agents"
-        , "A prototype change gate that rejects weakened requirements"
+    resumeButton url =
+      E.a ( A.class_ "button button--primary" : documentLinkAttributes url )
+        [ E.span [ A.class_ "button__label" ] [ E.text "View resume" ]
+        , E.span [ A.class_ "visually-hidden" ] [ E.text (" " <> resumeNote) ]
         ]
-    }
-
--- | A Black program shown verbatim in the teaser.
-data BlackExample =
-  BlackExample
-    { exampleFile :: T.Text
-    , exampleProvenance :: T.Text
-    , exampleSource :: T.Text
-    }
-
--- | Verified, not illustrative: this is
--- @white/test/conformance/NominalRecord.blk@ from the Black repository
--- (identical on @origin/main@ at @c1a45af@), listed in that suite's
--- MANIFEST as an @accept@ case run on both back ends. Replace it only with
--- another program the compiler accepts.
-blackExample :: BlackExample
-blackExample =
-  BlackExample
-    { exampleFile = "NominalRecord.blk"
-    , exampleProvenance = "AugmenTab/black@c1a45af:white/test/conformance/NominalRecord.blk (accept)"
-    , exampleSource =
-        T.unlines
-          [ "module NominalRecord"
-          , "  ( main"
-          , "  )"
-          , ""
-          , "-- Spec section 7: nominality applies to structural records. Construction,"
-          , "-- projection, update and record patterns keep the nominal identity."
-          , "nominal type Position = { x :: UInt8, y :: UInt8 }"
-          , ""
-          , "swap :: Position -> Position"
-          , "swap position = position { x = position.y, y = position.x }"
-          , ""
-          , "main :: UInt8 -> UInt8"
-          , "main v ="
-          , "  case swap (Position { x = v, y = 9 }) of"
-          , "    Position { y } -> y"
-          ]
-    }
-
--- | One token of the static excerpt, classified only for colouring.
-data Tok = Kw T.Text | Ty T.Text | Num T.Text | Com T.Text | Pl T.Text
-
--- | A deliberately small lexer for colouring Black source: keywords,
--- capitalised names, numbers and line comments. Everything else is plain,
--- and the concatenated tokens always equal the input line.
-tokenizeLine :: T.Text -> [Tok]
-tokenizeLine = merge . go
-  where
-    go t =
-      case T.uncons t of
-        Nothing -> []
-        Just (c, _)
-          | "--" `T.isPrefixOf` t -> [Com t]
-          | isAlpha c ->
-              let (word, rest) = T.span (\x -> isAlphaNum x || x == '_' || x == '\'') t
-               in classify word : go rest
-          | isDigit c ->
-              let (digits, rest) = T.span isDigit t
-               in Num digits : go rest
-          | otherwise ->
-              let (other, rest) = T.break (\x -> isAlpha x || isDigit x || x == '-') (T.drop 1 t)
-               in Pl (T.cons c other) : go rest
-    classify word
-      | word `elem` blackKeywords = Kw word
-      | maybe False (isUpper . fst) (T.uncons word) = Ty word
-      | otherwise = Pl word
-    merge (Pl a : Pl b : rest) = merge (Pl (a <> b) : rest)
-    merge (x : rest) = x : merge rest
-    merge [] = []
-
--- | The text the lexer's tokens spell out, line by line. Equal to its input
--- (tested), so colouring can never alter the verified program.
-tokenText :: T.Text -> T.Text
-tokenText = T.unlines . map (T.concat . map text . tokenizeLine) . T.lines
-  where
-    text tok =
-      case tok of
-        Kw t -> t
-        Ty t -> t
-        Num t -> t
-        Com t -> t
-        Pl t -> t
-
--- | Reserved words of Black that the excerpt can contain (White's parser).
-blackKeywords :: [T.Text]
-blackKeywords = [ "module", "nominal", "type", "case", "of", "let", "in", "where", "import", "as" ]
-
-codeLine :: [Tok] -> [E.ChildHTML E.Code grandparent]
-codeLine toks =
-  [ E.span [ A.class_ "code-line" ] (map tok toks)
-  , E.text "\n"
-  ]
-  where
-    tok (Kw t) = E.span [ A.class_ "tok-kw" ] [ E.text t ]
-    tok (Ty t) = E.span [ A.class_ "tok-ty" ] [ E.text t ]
-    tok (Num t) = E.span [ A.class_ "tok-num" ] [ E.text t ]
-    tok (Com t) = E.span [ A.class_ "tok-com" ] [ E.text t ]
-    tok (Pl t) = E.text t
 
 --------------------------------------------------------------------------------
 -- Selected Work
@@ -370,7 +296,7 @@ selectedWork projects =
   E.section [ A.class_ "work work--home", A.id selectedWorkId, A.aria_labelledby (NEL.singleton workTitleId) ]
     [ sectionHeading [] workTitleId "Selected Work"
     , E.ul [ A.class_ (HTML.Class ("work__list work__list--home work__list--count-" <> T.pack (show (min 3 (length projects))))) ]
-        (map (\project -> E.li [ A.class_ "work__item" ] [ projectCard Level3 project ]) projects)
+        (fmap (\project -> E.li [ A.class_ "work__item" ] [ projectCard Level3 project ]) projects)
     , E.p [ A.class_ "work__more" ]
         [ E.a [ A.href (routeUrl WorkIndex) ]
             [ E.text "All projects"
@@ -444,7 +370,7 @@ writingPreview :: [Article] -> E.ChildHTML E.Main grandparent
 writingPreview articles =
   E.section [ A.class_ "writing-preview", A.id writingId, A.aria_labelledby (NEL.singleton writingTitleId) ]
     [ sectionHeading ["section-title--quiet"] writingTitleId "Writing"
-    , E.ul [ A.class_ "writing-preview__list" ] (map entry articles)
+    , E.ul [ A.class_ "writing-preview__list" ] (fmap entry articles)
     , E.p [ A.class_ "work__more" ]
         [ E.a [ A.href (routeUrl WritingIndex) ]
             [ E.text "All writing"
@@ -468,59 +394,16 @@ writingPreview articles =
         ]
 
 --------------------------------------------------------------------------------
--- Contact (target of the navigation's Contact link)
-
--- | The Contact section's own copy.
-data ContactCopy =
-  ContactCopy
-    { contactStatus :: CopyStatus
-    , contactInvitation :: T.Text
-    }
-
--- | Owner-approved contact invitation.
-contactCopy :: ContactCopy
-contactCopy =
-  ContactCopy
-    { contactStatus = FinalCopy
-    , contactInvitation = "Questions about a project, or an idea worth building? I’d be glad to hear from you."
-    }
-
--- | A short invitation and the verified destinations ("Site.Settings"),
--- each exactly one link. No form and no backend.
---
--- Each card is the link itself: a small icon beside the destination's
--- label ("GitHub"). The full URL is not shown (Phase 05 update 1); it is
--- kept as visually hidden text so the link's accessible name still says
--- where it goes. The icon is a decorative CSS mask (see site.css).
-contactSection :: Settings -> E.ChildHTML E.Main grandparent
-contactSection settings =
-  E.section [ A.class_ "contact", A.id contactId, A.aria_labelledby (NEL.singleton contactTitleId) ]
-    [ sectionHeading ["section-title--quiet"] contactTitleId "Contact"
-    , E.p [ A.class_ "contact__invitation" ] [ E.text (contactInvitation contactCopy) ]
-    , E.ul [ A.class_ "contact__links" ]
-        [ E.li [ A.class_ "contact__item" ]
-            [ E.a [ A.class_ "contact__link", A.href (B.mkRawURL (contactHref c)) ]
-                [ E.span [ A.class_ (HTML.Class ("contact__icon contact__icon--" <> contactKind c)), A.aria_hidden True ] []
-                , E.span [ A.class_ "contact__label" ] [ E.text (contactLabel c) ]
-                , E.span [ A.class_ "visually-hidden" ] [ E.text (": " <> contactDisplay c) ]
-                ]
-            ]
-        | c <- contacts settings
-        ]
-    ]
-
---------------------------------------------------------------------------------
 -- Ids
 
-topId, heroTitleId, blackId, blackTitleId, selectedWorkId, workTitleId, philosophyId, philosophyTitleId, writingId, writingTitleId, contactTitleId :: B.Id
+topId, heroTitleId, comingSoonId, comingSoonTitleId, selectedWorkId, workTitleId, philosophyId, philosophyTitleId, writingId, writingTitleId :: B.Id
 topId = elementId "top"
 heroTitleId = elementId "hero-title"
-blackId = elementId "black"
-blackTitleId = elementId "black-title"
+comingSoonId = elementId "coming-soon"
+comingSoonTitleId = elementId "coming-soon-title"
 selectedWorkId = elementId "selected-work"
 workTitleId = elementId "work-title"
 philosophyId = elementId "philosophy"
 philosophyTitleId = elementId "philosophy-title"
 writingId = elementId "writing"
 writingTitleId = elementId "writing-title"
-contactTitleId = elementId "contact-title"

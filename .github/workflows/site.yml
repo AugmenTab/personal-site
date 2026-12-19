@@ -1,0 +1,209 @@
+# Verification and production deployment (docs/operations/deployment.md,
+# "Automatic deployment from main").
+#
+#   pull request to main  -> verify                (no credentials, never deploys)
+#   push to main          -> verify, then deploy   (production environment)
+#
+# Every push to main deploys, documentation-only changes included: there are
+# no path filters. A failed verification never reaches the deploy job, and
+# the deploy job re-validates the exact commit again before publishing.
+# Branch protection decides who can update main; this workflow publishes
+# any valid new tip of main.
+#
+# Third-party actions are pinned to reviewed commits (tag in the comment).
+# Update a pin only to a commit you have reviewed. tests/release/
+# check_workflow.py enforces the structure below.
+name: site
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# Nothing by default; each job asks for what it needs.
+permissions: {}
+
+env:
+  # The Stack root lives on the runner so it can be cached
+  # (.github/compose.ci.yaml); scripts/release.sh's `docker compose` calls
+  # pick both files up through COMPOSE_FILE.
+  COMPOSE_FILE: compose.yaml:.github/compose.ci.yaml
+
+jobs:
+  verify:
+    name: Verify (tests, build, package, Cloudflare dry run, smoke)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    # A newer push to the same pull request replaces its running check; runs
+    # for main are never cancelled.
+    concurrency:
+      group: verify-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the Stack root
+        run: |
+          echo "STACK_ROOT_DIR=$RUNNER_TEMP/stack-root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/stack-root"
+
+      # Restore only. Caches are saved only by pushes to main (last step), so
+      # nothing a pull request builds can reach a production build. The key
+      # is the toolchain image plus the exact dependency plan; a change to
+      # the plan starts from the newest cache for the same toolchain (Stack
+      # rebuilds only what changed) and main then saves a fresh entry.
+      - name: Restore the Stack cache
+        id: stack-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/stack-root
+          key: stack-v1-${{ hashFiles('Dockerfile') }}-${{ hashFiles('stack.yaml', 'stack.yaml.lock', 'package.yaml') }}
+          restore-keys: stack-v1-${{ hashFiles('Dockerfile') }}-
+
+      - name: Build the toolchain images
+        run: |
+          docker compose build site-build
+          docker compose --profile release build release wrangler
+
+      # Haskell tests, site check (content, routes, rendered pages, links), a
+      # fresh build, the dist/ inventory against the generator's manifest,
+      # exact-allowlist packaging with hashes, `wrangler deploy --dry-run`
+      # without credentials, smoke tests (HTTP, HTML and browser, desktop and
+      # phone, no-JavaScript) against local Cloudflare emulation, and a
+      # re-verification of the package. Nothing is published.
+      - name: Release dry run
+        run: scripts/release.sh dry-run
+
+      - name: Release guardrail tests
+        run: docker compose --profile release run --rm -T release sh tests/release/run-tests.sh
+
+      - name: Workflow guardrails
+        run: docker compose --profile release run --rm -T release python3 tests/release/check_workflow.py
+
+      - name: Verification record
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/verification"
+          for f in release.json SHA256SUMS manifest.txt smoke-local.txt smoke-local.json wrangler-dry-run.log; do
+            [ -f ".release/evidence/$f" ] && cp ".release/evidence/$f" "$RUNNER_TEMP/verification/"
+          done
+          true
+
+      # Hashes, the package inventory and the smoke report: no logs from
+      # Stack or Docker, no sources, no credentials (this job has none).
+      - name: Upload the verification record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-${{ github.sha }}
+          path: ${{ runner.temp }}/verification/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Save the Stack cache (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.stack-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/stack-root
+          key: stack-v1-${{ hashFiles('Dockerfile') }}-${{ hashFiles('stack.yaml', 'stack.yaml.lock', 'package.yaml') }}
+
+  deploy:
+    name: Deploy to Cloudflare (production)
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    # Restricted to main in the repository settings; no reviewers or wait
+    # timer, so a verified push publishes automatically. Its secrets reach
+    # this job only.
+    environment:
+      name: production
+      url: https://tylerbaum.dev
+    # One production deployment at a time. A started deployment is never
+    # cancelled; a queued one that a newer push replaces never runs, and every
+    # run re-checks main on the remote immediately before publishing.
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Check out the triggering commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # Fails clearly, before any build, when the owner has not configured
+      # the environment secrets. Values are never printed.
+      - name: Check the production credentials are configured
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "$missing" ]; then
+            echo "::error title=Production credentials missing::Add${missing} as secrets of the 'production' environment (docs/operations/deployment.md, 'Owner setup'). Nothing was deployed."
+            exit 1
+          fi
+          echo "Both production secrets are configured."
+
+      - name: Prepare the Stack root
+        run: |
+          echo "STACK_ROOT_DIR=$RUNNER_TEMP/stack-root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/stack-root"
+
+      - name: Restore the Stack cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/stack-root
+          key: stack-v1-${{ hashFiles('Dockerfile') }}-${{ hashFiles('stack.yaml', 'stack.yaml.lock', 'package.yaml') }}
+          restore-keys: stack-v1-${{ hashFiles('Dockerfile') }}-
+
+      - name: Build the toolchain images
+        run: |
+          docker compose build site-build
+          docker compose --profile release build release wrangler
+
+      # scripts/ci-deploy.sh: refuses anything but this push to main, skips
+      # a superseded commit, attaches main at exactly this commit and runs
+      # `scripts/release.sh deploy --confirm SHA --verify-remote` (full
+      # revalidation, packaging, hashing, account check, publish, record,
+      # smoke tests).
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: sh scripts/ci-deploy.sh "$GITHUB_SHA"
+
+      - name: Deployment record
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/deployment"
+          for f in deployments.log release.json SHA256SUMS manifest.txt; do
+            [ -f ".release/evidence/$f" ] && cp ".release/evidence/$f" "$RUNNER_TEMP/deployment/"
+          done
+          for f in .release/evidence/smoke-2*.txt .release/evidence/smoke-2*.json; do
+            [ -f "$f" ] && cp "$f" "$RUNNER_TEMP/deployment/"
+          done
+          true
+
+      # Commit, Worker version, previous version (the rollback target),
+      # package hashes and the smoke report. Not uploaded: Wrangler's account
+      # listings (deployments-before.json) and raw logs.
+      - name: Upload the deployment record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deployment-${{ github.sha }}
+          path: ${{ runner.temp }}/deployment/
+          if-no-files-found: ignore
+          retention-days: 90

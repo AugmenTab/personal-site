@@ -11,6 +11,8 @@ module Site.Assets
   , assetUrl
   , assetOutput
   , allAssets
+  , coreAssets
+  , portfolioAssets
     -- * Assets referenced from the HTML
   , stylesheet
   , favicon
@@ -20,7 +22,6 @@ module Site.Assets
   , heroPlateCentre
   , heroPlateRight
   , aboutTree
-  , blackEmblem
   , workFilterScript
   ) where
 
@@ -72,21 +73,30 @@ heroPlateCentre = Asset "images/hero-plate-centre.webp"
 heroPlateRight = Asset "images/hero-plate-right.webp"
 aboutTree = Asset "images/about-tree.webp"
 
--- | Project art is not here: it is content media, kept in the project's
--- directory under @content/projects/@ and published only with the project.
-blackEmblem :: Asset
-blackEmblem = Asset "images/black-emblem.svg"
-
 -- | The Work index's search and filter enhancement (Phase 05): the site's
 -- only script, loaded only on @/work/@. The page is complete without it.
 workFilterScript :: Asset
 workFilterScript = Asset "scripts/work-filter.js"
 
--- | Everything copied into @dist/assets/@, including files referenced only
--- from CSS (fonts, textures, ornaments) and the font licences, which must
--- travel with the font files.
+-- | Every asset either publication mode can ship (the Portfolio mode's
+-- set).
 allAssets :: [Asset]
-allAssets =
+allAssets = coreAssets <> portfolioAssets
+
+-- | Assets that belong to the Work and Writing sections, published only
+-- with them (the Portfolio mode). Project art is not here: it is content
+-- media, kept in the project's directory under @content/projects/@ and
+-- published only with the project.
+portfolioAssets :: [Asset]
+portfolioAssets =
+  [ workFilterScript
+  ]
+
+-- | Everything every publication mode copies into @dist/assets/@,
+-- including files referenced only from CSS (fonts, textures, ornaments)
+-- and the font licences, which must travel with the font files.
+coreAssets :: [Asset]
+coreAssets =
   [ stylesheet
   , favicon
   , monogramSimple
@@ -95,8 +105,6 @@ allAssets =
   , heroPlateCentre
   , heroPlateRight
   , aboutTree
-  , blackEmblem
-  , workFilterScript
   , Asset "images/icon-github.svg"
   , Asset "images/icon-linkedin.svg"
   , Asset "images/icon-email.svg"

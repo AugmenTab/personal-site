@@ -1,6 +1,6 @@
 -- | Phase 03: the complete scrolling homepage.
 --
--- Fixture trees go through the real pipeline (load, 'siteFrom', render,
+-- Fixture trees go through the real pipeline (load, 'portfolioSiteFrom', render,
 -- and where it matters 'buildSite'), so these assertions describe the
 -- generated homepage, not an intermediate value.
 module HomeTests (homeTests) where
@@ -23,13 +23,13 @@ import Test.Tasty.HUnit (Assertion, assertBool, assertFailure, testCase, (@?=))
 import Site.Build
 import Site.Content.Load (loadContent)
 import Site.Content.Types
-import Site.Definition (siteFrom)
-import Site.Layout (renderPage)
+import Site.Layout (ContactCopy (..), contactCopy, renderPage)
 import Site.Page (Page (..), Site (..))
 import Site.Pages.Home
-import Site.Settings (contactHref, contacts, ownerSettings)
+import Site.Settings (Publication (..), contactHref, contacts, ownerSettings)
 import Site.Routes
 import Site.Validate (attributeValues)
+import PublicationMode (loadPortfolioSite, portfolioSiteFrom)
 
 import ContentTests (listFiles, projectJson, readTree, slugOf, svg, withSource)
 
@@ -38,7 +38,7 @@ homeTests =
   testGroup "homepage (Phase 03)"
     [ realSiteTests
     , selectedWorkTests
-    , blackTeaserTests
+    , projectFeatureTests
     , writingPreviewTests
     , structureTests
     , reliabilityTests
@@ -90,7 +90,7 @@ homeOf :: [(FilePath, BS.ByteString)] -> IO (Site, T.Text)
 homeOf files =
   withSource files $ \root -> do
     content <- loadFixture root
-    let s = siteFrom content
+    let s = portfolioSiteFrom content
     pure (s, render s Home)
 
 render :: Site -> Route -> T.Text
@@ -133,7 +133,7 @@ textOf = decode . T.concat . map (T.drop 1 . T.dropWhile (/= '>')) . T.splitOn "
         . T.replace "&#34;" "\"" . T.replace "&#39;" "'"
 
 realSite :: IO Site
-realSite = loadSite "."
+realSite = loadPortfolioSite "."
 
 --------------------------------------------------------------------------------
 -- The real content
@@ -141,17 +141,18 @@ realSite = loadSite "."
 realSiteTests :: TestTree
 realSiteTests =
   testGroup "real content"
-    [ testCase "Black leads the teaser; Selected Work is the other featured projects, in order" $ do
+    [ testCase "Selected Work is every featured project, in featured order (no hard-coded feature)" $ do
         content <- loadFixture "."
-        let home = homeContent content
-        fmap (slugText . projectSlug) (homeBlack home) @?= Just "black"
-        map (slugText . projectSlug) (homeSelected home) @?= ["brigid", "paranoia-engine"]
         map (slugText . projectSlug) (featuredProjects content) @?= ["black", "brigid", "paranoia-engine"]
+        case homeContent Portfolio content of
+          PortfolioHome sections ->
+            map (slugText . projectSlug) (portfolioSelected sections) @?= ["black", "brigid", "paranoia-engine"]
+          ComingSoonHome -> assertFailure "the Portfolio mode produced the Coming Soon homepage"
     , testCase "the homepage renders the cards in featured order, linking to generated pages" $ do
         s <- realSite
         let html = render s Home
             routes = map pageRoute (sitePages s)
-        cardHrefs html @?= ["/work/brigid/", "/work/paranoia-engine/"]
+        cardHrefs html @?= ["/work/black/", "/work/brigid/", "/work/paranoia-engine/"]
         forM_ (cardHrefs html) $ \href ->
           assertBool (T.unpack href) (href `elem` map routePath routes)
     , testCase "the secondary hero CTA introduces the author" $ do
@@ -160,12 +161,14 @@ realSiteTests =
         assertBool "About destination" ("class=\"button button--secondary\" href=\"/about/\"" `T.isInfixOf` hero)
         assertBool "About label" ("About me" `T.isInfixOf` textOf hero)
         assertBool "no obsolete About and Contact label" (not ("About & contact" `T.isInfixOf` textOf hero))
-    , testCase "the Black teaser links to the published Black page" $ do
+    , testCase "no project-specific homepage presentation: Black is an ordinary card" $ do
         s <- realSite
-        let teaser = sectionOf "black" (render s Home)
-        attributeValues "href" teaser @?= ["/work/black/"]
-        assertBool "status from the record" ("In development · Playground planned" `T.isInfixOf` teaser)
-    , testCase "contact links are the verified destinations only, each one control" $ do
+        let html = render s Home
+        assertBool "no #black section" (not ("id=\"black\"" `T.isInfixOf` html))
+        forM_ ["class=\"feature", "black-emblem", "NominalRecord", "<pre", "Playground planned"] $ \frag ->
+          assertBool (T.unpack frag) (not (frag `T.isInfixOf` html))
+        count "href=\"/work/black/\"" (mainOf html) @?= 1
+    , testCase "contact links (in the shared footer) are the verified destinations only, each one control" $ do
         map contactHref (contacts ownerSettings) @?= ["https://github.com/AugmenTab", "https://www.linkedin.com/in/thebaum/", "mailto:tyler.baum@protonmail.com"]
         s <- realSite
         let contact = sectionOf "contact" (render s Home)
@@ -197,10 +200,15 @@ selectedWorkTests =
         assertBool "no draft anywhere on the page" (not ("hidden-draft" `T.isInfixOf` html))
         assertBool "unfeatured is listed on the Work index" ("/work/unfeatured/" `T.isInfixOf` render s WorkIndex)
         assertBool "draft has no route" (WorkDetail (slugOf "hidden-draft") `notElem` map pageRoute (sitePages s))
-    , testCase "the teaser's project is not repeated as a card" $ do
-        (_, html) <- homeOf (featured "black" 1 <> featured "other" 2)
+    , testCase "a project's slug never earns it special treatment: black is featured like any other" $ do
+        (_, html) <- homeOf (featured "other" 1 <> featured "black" 2)
+        cardHrefs html @?= ["/work/other/", "/work/black/"]
+        assertBool "no #black section" (not ("id=\"black\"" `T.isInfixOf` html))
+    , testCase "an unfeatured black is not on the homepage at all" $ do
+        (s, html) <- homeOf (featured "other" 1 <> project "black" [])
         cardHrefs html @?= ["/work/other/"]
-        attributeValues "href" (sectionOf "black" html) @?= ["/work/black/"]
+        assertBool "no /work/black/ on the homepage" (not ("/work/black/" `T.isInfixOf` mainOf html))
+        assertBool "listed on the Work index" ("/work/black/" `T.isInfixOf` render s WorkIndex)
     , testCase "no featured projects: no Selected Work, and the primary CTA leads to /work/" $ do
         (_, html) <- homeOf (project "plain" [])
         assertBool "no section" (not ("id=\"selected-work\"" `T.isInfixOf` html))
@@ -213,45 +221,29 @@ selectedWorkTests =
     ]
 
 --------------------------------------------------------------------------------
--- Black teaser
+-- No hard-coded project feature
+--
+-- The homepage used to carry a static Black teaser (its own copy, a code
+-- excerpt and a status line) whatever the content said. The launch removed
+-- it: a project reaches the homepage only through its own published record
+-- and @featured_order@, and featuring one is optional.
 
-blackTeaserTests :: TestTree
-blackTeaserTests =
-  testGroup "Black teaser"
-    [ testCase "no simulated interactive controls or compiler output" $ do
-        s <- realSite
-        let teaser = sectionOf "black" (render s Home)
-        assertBool "teaser found" (not (T.null teaser))
-        forM_ ["<button", "<input", "<textarea", "<select", "<form", "contenteditable", "<script", "<iframe"] $ \frag ->
-          assertBool ("control: " <> T.unpack frag) (not (frag `T.isInfixOf` teaser))
-        -- the render's fake controls and output, as whole element texts
-        forM_ [">Compile<", ">Run<", ">Output<", ">Diagnostics<", ">Examples<"] $ \label ->
-          assertBool ("simulated control: " <> T.unpack label) (not (label `T.isInfixOf` teaser))
-        forM_ ["Compiled successfully", "Running Main", "5.0"] $ \output ->
-          assertBool ("simulated output: " <> T.unpack output) (not (output `T.isInfixOf` textOf teaser))
-    , testCase "the excerpt is the verified program, unaltered" $ do
-        s <- realSite
-        let teaser = sectionOf "black" (render s Home)
-            code = fst (T.breakOn "</code>" (snd (T.breakOn "<code>" teaser)))
-        textOf code @?= exampleSource blackExample
-        tokenText (exampleSource blackExample) @?= exampleSource blackExample
-        assertBool "provenance recorded" ("conformance/NominalRecord.blk" `T.isInfixOf` exampleProvenance blackExample)
-    , testCase "the old unverified excerpt and unsupported claims are gone" $ do
-        s <- realSite
-        let teaser = textOf (sectionOf "black" (render s Home))
-        forM_ ["fn length", "IO Unit", "Vec2", "print(", "Effect and resource safety", "AI-native"] $ \frag ->
-          assertBool (T.unpack frag) (not (frag `T.isInfixOf` teaser))
-        forM_ (teaserPoints blackTeaser) $ \point ->
-          assertBool (T.unpack point) (point `T.isInfixOf` teaser)
-    , testCase "without a published Black record: no link, an honest status" $ do
+projectFeatureTests :: TestTree
+projectFeatureTests =
+  testGroup "no hard-coded project feature"
+    [ testCase "without any Black record the homepage says nothing about Black" $ do
         (_, html) <- homeOf (featured "other" 1)
-        let teaser = sectionOf "black" html
-        attributeValues "href" teaser @?= []
-        assertBool "status" ("Project page in preparation" `T.isInfixOf` teaser)
-    , testCase "a draft Black record is not linked" $ do
-        (_, html) <- homeOf (project "black" [("publication_status", Just "draft")])
-        attributeValues "href" (sectionOf "black" html) @?= []
+        forM_ ["id=\"black\"", "Black", "Project page in preparation", "Playground planned"] $ \frag ->
+          assertBool (T.unpack frag) (not (frag `T.isInfixOf` mainOf html))
+    , testCase "a draft Black record is not linked or mentioned" $ do
+        (_, html) <- homeOf (project "black" [("publication_status", Just "draft"), ("featured_order", Just (Json.Number 1))])
         assertBool "no /work/black/" (not ("/work/black/" `T.isInfixOf` html))
+        assertBool "no Selected Work" (not ("id=\"selected-work\"" `T.isInfixOf` html))
+    , testCase "the stage holds only the artwork and the hero" $ do
+        (_, html) <- homeOf (featured "black" 1)
+        let stageMarkup = fst (T.breakOn "<section class=\"work work--home\"" (mainOf html))
+        count "<section" stageMarkup @?= 1
+        assertBool "hero" ("id=\"top\"" `T.isInfixOf` stageMarkup)
     ]
 
 --------------------------------------------------------------------------------
@@ -298,10 +290,10 @@ structureTests =
   testGroup "structure"
     [ testCase "sections appear in the required order" $ do
         (_, html) <- homeOf (featured "one" 1 <> article "post" "published" (Just "2026-10-01"))
-        let order = [ i | i <- ["top", "black", "selected-work", "philosophy", "writing", "contact"]
+        let order = [ i | i <- ["top", "selected-work", "philosophy", "writing", "contact"]
                         , ("id=\"" <> i <> "\"") `T.isInfixOf` html ]
             position i = T.length (fst (T.breakOn ("id=\"" <> i <> "\"") html))
-        order @?= ["top", "black", "selected-work", "philosophy", "writing", "contact"]
+        order @?= ["top", "selected-work", "philosophy", "writing", "contact"]
         map position order @?= sort (map position order)
     , testCase "one h1, and heading levels never skip" $
         forM_ [[], featured "one" 1 <> article "post" "published" (Just "2026-10-01")] $ \files -> do
@@ -314,7 +306,7 @@ structureTests =
             assertBool ("h" <> show a <> " then h" <> show b) (b <= a + 1)
     , testCase "every section is labelled by its heading" $ do
         (_, html) <- homeOf (featured "one" 1 <> article "post" "published" (Just "2026-10-01"))
-        forM_ ["hero-title", "black-title", "work-title", "philosophy-title", "writing-title", "contact-title"] $ \hid -> do
+        forM_ ["hero-title", "work-title", "philosophy-title", "writing-title", "contact-title"] $ \hid -> do
           assertBool (T.unpack hid) (("aria-labelledby=\"" <> hid <> "\"") `T.isInfixOf` html)
           count ("id=\"" <> hid <> "\"") html @?= 1
     , testCase "the philosophy section is complete and calm: no images, no frames" $ do
@@ -324,24 +316,33 @@ structureTests =
         count "class=\"philosophy__principle\"" section @?= length (philosophyPrinciples philosophy)
         assertBool "three to five principles" (length (philosophyPrinciples philosophy) `elem` [3 .. 5])
         assertBool "no imagery" (not ("<img" `T.isInfixOf` section))
+    , testCase "the four principles render in their intended order" $ do
+        s <- realSite
+        let section = sectionOf "philosophy" (render s Home)
+            titles = map principleTitle (philosophyPrinciples philosophy)
+            position t = T.length (fst (T.breakOn t section))
+        titles @?= [ "Put the checks in the system.", "Define what finished means.", "Give agents responsibility with boundaries.", "Choose tools on merit, not familiarity." ]
+        forM_ titles $ \t -> count ("<h3 class=\"philosophy__principle-title\">" <> t <> "</h3>") section @?= 1
+        map position titles @?= sort (map position titles)
     , testCase "approved and draft copy statuses are tracked" $ do
         s <- realSite
         let section = sectionOf "philosophy" (render s Home)
         philosophyStatus philosophy @?= FinalCopy
         length (philosophyPrinciples philosophy) @?= 4
         assertBool "approved philosophy heading" ("Confidence isn't evidence." `T.isInfixOf` section)
-        teaserStatus blackTeaser @?= FinalCopy
+        comingSoonStatus comingSoonCopy @?= FinalCopy
         introStatus introduction @?= FinalCopy
         contactStatus contactCopy @?= FinalCopy
-    , testCase "the homepage has a Contact section, not an About section, and no tree emblem" $ do
+    , testCase "the homepage has no About section, no tree emblem, and Contact only in the footer" $ do
         s <- realSite
         let html = render s Home
         count "id=\"contact\"" html @?= 1
         assertBool "no about section" (not ("id=\"about\"" `T.isInfixOf` html))
         assertBool "no tree" (not ("about-tree" `T.isInfixOf` html))
         assertBool "invitation" (contactInvitation contactCopy `T.isInfixOf` textOf (sectionOf "contact" html))
-        -- the Contact section ends the page: the footer follows it
-        assertBool "contact is last in main" ("</section></main><footer" `T.isInfixOf` snd (T.breakOn "id=\"contact\"" html))
+        -- no Contact section in main: the footer's is the only one
+        assertBool "no contact in main" (not ("contact" `T.isInfixOf` mainOf html))
+        assertBool "contact is in the footer" ("id=\"contact\"" `T.isInfixOf` snd (T.breakOn "<footer" html))
     ]
 
 --------------------------------------------------------------------------------
@@ -354,19 +355,19 @@ reliabilityTests =
         withSource (featured "one" 1) $ \root -> do
           let out = root </> "dist"
               config = BuildConfig { sourceRoot = root, outputDir = out }
-          _ <- loadSite root >>= buildSite config
+          _ <- loadPortfolioSite root >>= buildSite config
           before <- readTree out
           Dir.removeFile (root </> "content/projects/one/card.svg")
-          expectFailure (loadSite root >>= buildSite config)
+          expectFailure (loadPortfolioSite root >>= buildSite config)
           after <- readTree out
           after @?= before
     , testCase "invalid homepage content (duplicate featured order) prevents publication" $
         withSource (featured "one" 1 <> featured "two" 1) $ \root -> do
-          expectFailure (loadSite root >>= buildSite BuildConfig { sourceRoot = root, outputDir = root </> "dist" })
+          expectFailure (loadPortfolioSite root >>= buildSite BuildConfig { sourceRoot = root, outputDir = root </> "dist" })
           Dir.doesPathExist (root </> "dist") >>= assertBool "nothing written" . not
     , testCase "repeated homepage builds are byte-identical and leak no sources" $
         withSource (featured "one" 1 <> article "post" "published" (Just "2026-10-01")) $ \root -> do
-          s <- loadSite root
+          s <- loadPortfolioSite root
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "a" } s
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "b" } s
           a <- readTree (root </> "a")

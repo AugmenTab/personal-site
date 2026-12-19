@@ -526,7 +526,7 @@ ul {
     0 0 32px rgb(226 200 140 / 0.3);
 }
 
-/* 6. Stage (painted artwork behind the hero and the Black teaser) + hero */
+/* 6. Stage (painted artwork behind the hero and the Coming Soon section) + hero */
 
 .stage {
   position: relative;
@@ -745,177 +745,87 @@ ul {
   margin-top: 1.5rem;
 }
 
-/* 6b. Black feature teaser (static: no editor, no compiler, no output) */
+/* 6b. Coming Soon (the minimal launch's homepage section)
 
-.feature {
+   A restrained note on the stage, in the place the Black teaser used to
+   occupy, so the artwork keeps the same depth behind it. The same ornament
+   frame as the stage's other panels, narrower and centred like the hero;
+   the actions are the hero's cartouche buttons. */
+
+.coming-soon {
   position: relative;
   padding: 1.9rem var(--gutter) 0;
   scroll-margin-top: 1rem;
 }
 
-.feature__frame {
+.coming-soon__frame {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.25fr);
-  gap: clamp(1.5rem, 3vw, 2.75rem);
-  max-width: 72rem;
+  justify-items: center;
+  max-width: 44rem;
   margin: 0 auto;
-  padding: clamp(1.25rem, 2.6vw, 2.25rem);
+  padding: clamp(1.5rem, 3vw, 2.5rem) clamp(1.25rem, 4vw, 3rem);
+  text-align: center;
   background: linear-gradient(180deg, rgb(22 18 20 / 0.94), rgb(11 10 12 / 0.96));
   border: 26px solid transparent;
   border-image: url("../images/ornament-frame.svg") 32 / 26px / 0 stretch;
   box-shadow: 0 40px 80px -40px #000, 0 0 60px -20px rgb(0 0 0 / 0.9);
 }
 
-.feature__intro {
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
-  text-align: left;
-}
-
-.feature__kicker {
-  font-size: var(--step--2);
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--verdigris-bright);
-}
-
-.feature__heading {
-  display: flex;
-  align-items: center;
-  gap: 0.9rem;
-}
-
-.feature__emblem {
-  width: clamp(2.4rem, 3.5vw, 3.1rem);
-  height: auto;
-  filter: drop-shadow(0 0 8px rgb(226 200 140 / 0.25));
-}
-
-.feature__title {
+.coming-soon__title {
   font-family: var(--font-display);
-  font-size: clamp(2.2rem, 1.4rem + 2.2vw, 3.2rem);
-  letter-spacing: 0.16em;
-  line-height: 1;
+  font-size: var(--step-3);
+  font-weight: 400;
+  line-height: 1.1;
+  letter-spacing: var(--tracking-caps);
   text-transform: uppercase;
   color: var(--bone);
 }
 
-.feature__summary {
-  max-width: 28ch;
-  font-size: var(--step-1);
-  line-height: 1.35;
-  color: var(--text);
-}
-
-.feature__points {
-  display: grid;
-  gap: 0.35rem;
-  color: var(--text-muted);
-}
-
-.feature__points li {
+/* a short gold rule with a central diamond, after the hero's divider */
+.coming-soon__rule {
   display: flex;
   align-items: center;
-  gap: 0.8rem;
+  gap: 0.55rem;
+  margin: 0.85rem 0 1rem;
 }
 
-.feature__points li::before {
+.coming-soon__rule::before,
+.coming-soon__rule::after {
   content: "";
-  flex: none;
+  width: clamp(3rem, 9vw, 5.5rem);
+  height: 1px;
+}
+
+.coming-soon__rule::before {
+  background: linear-gradient(90deg, transparent, var(--gold) 80%);
+}
+
+.coming-soon__rule::after {
+  background: linear-gradient(270deg, transparent, var(--gold) 80%);
+}
+
+.coming-soon__rule-diamond {
   width: 7px;
   height: 7px;
-  border: 1px solid var(--gold);
+  border: 1px solid var(--gold-bright);
   transform: rotate(45deg);
 }
 
-.feature__status {
-  margin-top: auto;
-  padding-top: 0.8rem;
-  border-top: 1px solid var(--gold-hairline);
-  font-size: var(--step--2);
-  letter-spacing: var(--tracking-caps);
-  text-transform: uppercase;
-  color: var(--text-gold);
-}
-
-.feature__code {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  margin: 0;
-  border: 1px solid var(--gold-hairline);
-  background: #09080A;
-  box-shadow: inset 0 0 40px rgb(0 0 0 / 0.6);
-}
-
-.feature__code-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 1rem;
-  padding: 0 0.9rem;
-  border-bottom: 1px solid var(--gold-hairline);
-  background: rgb(26 22 25 / 0.8);
-}
-
-.feature__code-file {
-  padding: 0.5rem 0.2rem 0.4rem;
-  border-bottom: 2px solid var(--blood-bright);
-  font-family: var(--font-mono);
-  font-size: 0.74rem;
-  color: var(--text);
-}
-
-.feature__code-tag {
+.coming-soon__body {
+  max-width: 34rem;
+  font-size: var(--step-1);
   font-style: italic;
-  font-size: 0.9rem;
-  color: var(--text-faint);
+  line-height: 1.45;
+  color: var(--text-muted);
+  text-wrap: pretty;
 }
 
-.feature__pre {
-  flex: 1;
-  margin: 0;
-  padding: 0.9rem 1.2rem 0.9rem 0;
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  line-height: 1.75;
-  color: #D9D2C0;
-  counter-reset: line;
-  tab-size: 4;
-}
-
-.code-line::before {
-  counter-increment: line;
-  content: counter(line);
-  display: inline-block;
-  width: 3.4em;
-  margin-right: 1.1em;
-  padding-right: 0.8em;
-  border-right: 1px solid rgb(194 164 106 / 0.16);
-  text-align: right;
-  color: #7E776A;
-}
-
-.tok-kw {
-  color: #D86F78;
-}
-
-.tok-ty {
-  color: #86B8A8;
-}
-
-.tok-num {
-  color: var(--gold-bright);
-}
-
-.feature__caption {
-  padding: 0.55rem 0.9rem;
-  border-top: 1px solid var(--gold-hairline);
-  font-size: 0.82rem;
-  font-style: italic;
-  color: var(--text-faint);
+.coming-soon__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1rem 1.5rem;
+  margin-top: var(--space-3);
 }
 
 /* 7. Selected Work */
@@ -1133,58 +1043,9 @@ ul {
   color: var(--bone);
 }
 
-/* Contact (homepage, Phase 05): a short invitation and one control per
-   verified destination. Quieter than the sections above it. */
-.contact {
-  max-width: 62rem;
-  margin: 0 auto;
-  padding: var(--space-6) var(--gutter);
-  text-align: center;
-  scroll-margin-top: 1rem;
-}
-
-.contact__invitation {
-  max-width: var(--measure);
-  margin: var(--space-3) auto 0;
-  font-size: var(--step-1);
-  font-style: italic;
-  line-height: 1.45;
-  color: var(--text-muted);
-}
-
-.contact__links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.75rem;
-  margin-top: var(--space-4);
-}
-
-/* Each card is one link: an icon beside its label, in a row (Phase 05
-   update 1; the full URL is no longer shown). */
-.contact__link {
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: 0.75rem;
-  min-width: 11rem;
-  min-height: 3.25rem;
-  padding: 0.75rem 1.5rem;
-  border: 1px solid var(--gold-line);
-  background: linear-gradient(180deg, rgb(26 22 25 / 0.8), rgb(18 16 19 / 0.8));
-  color: var(--text-gold);
-  text-decoration: none;
-  transition: border-color 160ms ease, color 160ms ease;
-}
-
-.contact__link:hover {
-  border-color: var(--gold);
-  color: var(--gold-bright);
-}
-
-/* The icon is a mask filled with the link's colour, so it follows hover
-   and forced-colours states with the text. */
+/* Contact icons (the footer's Contact links). The icon is a mask filled
+   with the link's colour, so it follows hover and forced-colours states
+   with the text. */
 .contact__icon {
   flex: none;
   width: 1.15rem;
@@ -1198,17 +1059,10 @@ ul {
 .contact__icon--linkedin { --icon: url("../images/icon-linkedin.svg"); }
 .contact__icon--email { --icon: url("../images/icon-email.svg"); }
 
-.contact__label {
-  font-family: var(--font-display);
-  font-size: var(--step--1);
-  letter-spacing: var(--tracking-caps);
-  line-height: 1;
-  text-transform: uppercase;
-}
-
-/* Footer (Phase 05): identity, site links, contact destinations, then the
-   copyright and colophon. One ruled diamond on the top rule; no monogram,
-   no emblem, no artwork. */
+/* Footer (Phase 05; one structure on every page since the prelaunch
+   corrections): identity beside the stacked Site and Contact sections,
+   whose links run in rows, then the copyright and colophon. One ruled
+   diamond on the top rule; no monogram, no emblem, no artwork. */
 .site-footer {
   position: relative;
   padding: var(--space-5) var(--gutter) var(--space-4);
@@ -1231,21 +1085,22 @@ ul {
 }
 
 .site-footer__inner {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-4) clamp(2rem, 6vw, 5rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-3) clamp(2rem, 6vw, 5rem);
   max-width: 64rem;
   margin: 0 auto;
 }
 
-.site-footer__identity {
-  flex: 1 1 18rem;
+/* Site above Contact */
+.site-footer__sections {
+  display: grid;
+  gap: var(--space-3);
 }
 
-.site-footer__nav,
+/* the target of every Contact link */
 .site-footer__contact {
-  flex: 0 1 11rem;
+  scroll-margin-top: 1rem;
 }
 
 .site-footer__name {
@@ -1266,16 +1121,31 @@ ul {
   font-family: var(--font-display);
   font-size: var(--step--2);
   letter-spacing: var(--tracking-wide);
+  line-height: 1.5;
   text-transform: uppercase;
   color: var(--text-gold);
 }
 
+.site-footer__invitation {
+  max-width: var(--measure);
+  margin-top: 0.35rem;
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+/* links run in a row and wrap naturally; each keeps a comfortable target */
 .site-footer__links {
-  margin-top: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.75rem;
+  margin-top: 0.25rem;
 }
 
 .site-footer__link {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
   padding: 0.3rem 0;
   color: var(--text-muted);
   text-decoration: none;
@@ -1326,10 +1196,6 @@ ul {
 }
 
 @media (max-width: 900px) {
-  .feature__frame {
-    grid-template-columns: 1fr;
-  }
-
   .about__body {
     grid-template-columns: 1fr;
     justify-items: center;
@@ -1437,15 +1303,17 @@ ul {
 
   /* Footer: one centred column */
   .site-footer__inner {
-    flex-direction: column;
-    align-items: center;
+    grid-template-columns: minmax(0, 1fr);
     text-align: center;
   }
 
-  .site-footer__identity,
-  .site-footer__nav,
-  .site-footer__contact {
-    flex: none;
+  .site-footer__invitation {
+    margin-inline: auto;
+  }
+
+  .site-footer__links {
+    justify-content: center;
+    gap: 0.25rem 1.5rem;
   }
 
   .site-footer__base {
@@ -1494,17 +1362,20 @@ ul {
     mask-image: linear-gradient(180deg, transparent, #000 4.5rem);
   }
 
-  .feature {
+  .coming-soon {
     padding-top: var(--space-3);
   }
 
-  .feature__frame {
+  .coming-soon__frame {
     border-width: 14px;
     border-image-width: 14px;
   }
 
-  .feature__pre {
-    font-size: 0.74rem;
+  /* the actions stack full-width, like the hero's */
+  .coming-soon__actions {
+    flex-direction: column;
+    align-items: stretch;
+    width: min(100%, 22rem);
   }
 
   .hero__disciplines {
@@ -2286,24 +2157,6 @@ ul {
    (an index, only when published writing exists), then About and Contact.
    Hero rules above are untouched. */
 
-/* Black teaser: link to the project page, comment colour for the excerpt */
-.feature__status {
-  margin-top: auto;
-}
-
-.feature__action {
-  align-self: flex-start;
-  min-height: 2.9rem;
-  margin-top: 0.35rem;
-  padding: 0.75rem 1.5rem;
-  font-size: var(--step--2);
-}
-
-.tok-com {
-  color: #8A8272;
-  font-style: italic;
-}
-
 /* Selected Work on the homepage: a balanced grid, wider than the Work index */
 .work--home {
   padding-bottom: var(--space-5);
@@ -2495,10 +2348,17 @@ ul {
   color: var(--text-muted);
 }
 
+/* Four principles: a 2×2 arrangement at desktop widths (prelaunch
+   correction; three columns left the fourth alone on a second row). The
+   row gap separates the rows; only the second card of each row carries
+   the internal vertical divider. */
 .philosophy__principles {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-top: var(--space-5);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  row-gap: var(--space-5);
+  max-width: 56rem;
+  width: 100%;
+  margin: var(--space-5) auto 0;
   text-align: left;
 }
 
@@ -2509,8 +2369,14 @@ ul {
   padding: 0 clamp(1.25rem, 2.6vw, 2.25rem);
 }
 
-.philosophy__principle + .philosophy__principle {
+/* the columns sit flush with the block, so the divider is its centre line */
+.philosophy__principle:nth-child(2n + 1) {
+  padding-left: 0;
+}
+
+.philosophy__principle:nth-child(2n) {
   border-left: 1px solid var(--gold-hairline);
+  padding-right: 0;
 }
 
 .philosophy__numeral {
@@ -2626,14 +2492,18 @@ ul {
     grid-template-columns: 1fr;
     max-width: 36rem;
     margin-top: var(--space-4);
+    row-gap: 0;
   }
 
   .philosophy__principle {
     padding: var(--space-3) 0;
   }
 
-  .philosophy__principle + .philosophy__principle {
+  .philosophy__principle:nth-child(2n) {
     border-left: 0;
+  }
+
+  .philosophy__principle + .philosophy__principle {
     border-top: 1px solid var(--gold-hairline);
   }
 }
@@ -2667,18 +2537,6 @@ ul {
   .writing-preview__date {
     padding-top: 0;
   }
-
-  .contact {
-    padding-block: var(--space-5);
-  }
-
-  .contact__link {
-    min-width: min(100%, 16rem);
-  }
-
-  .feature__action {
-    align-self: stretch;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2689,10 +2547,6 @@ ul {
 }
 
 @media (forced-colors: active) {
-  .contact__link {
-    border: 1px solid LinkText;
-  }
-
   .contact__icon {
     forced-color-adjust: none;
     background-color: LinkText;
@@ -2700,27 +2554,6 @@ ul {
 }
 
 /* 12b. Composition refinements (Phase 03 review) */
-
-/* Give the verified program room: at desktop widths its longest line (a
-   76-column comment) fits without scrolling. */
-@media (min-width: 1100px) {
-  .feature__frame {
-    grid-template-columns: minmax(0, 0.74fr) minmax(0, 1.36fr);
-  }
-
-  .feature__pre {
-    font-size: 0.78rem;
-  }
-
-  .feature__pre .code-line::before {
-    width: 2.6em;
-    margin-right: 0.9em;
-  }
-}
-
-.feature__code-tag {
-  white-space: nowrap;
-}
 
 @media (max-width: 900px) {
   .about__text {
@@ -2733,29 +2566,40 @@ ul {
   .philosophy__title {
     font-size: 1.8rem;
   }
-
-  .feature__code-tag {
-    font-size: 0.8rem;
-  }
 }
 
 /* The narrowest phones (Phase 05 fix): two columns of disciplines cannot
-   fit at 320px at a legible size, and the code bar's label was clipped.
-   Above 380px nothing here applies, so the approved hero is unchanged. */
+   fit at 320px at a legible size. Above 380px nothing here applies, so the
+   approved hero is unchanged. */
 @media (max-width: 379px) {
   .hero__disciplines {
     grid-template-columns: auto;
     gap: 0.45rem;
   }
 
-  .feature__code-bar {
-    flex-wrap: wrap;
-    row-gap: 0;
+  /* the Coming Soon title keeps to the frame at 320px */
+  .coming-soon__title {
+    font-size: 1.6rem;
+    letter-spacing: 0.14em;
   }
 
-  .feature__code-tag {
-    padding-bottom: 0.45rem;
-    white-space: normal;
+  /* The four-link header (Home, About | Resume, Contact): equal halves
+     left Resume and Contact 167px of text in a 134px column at 320px, so
+     Contact touched the viewport edge and its touch-target extension
+     scrolled the page sideways. Each side takes its own width instead,
+     with slightly tighter spacing; the extended header is unaffected. */
+  .page:not(.page--nav-extended) .site-nav {
+    grid-template-columns: auto auto;
+    justify-content: space-between;
+    column-gap: 0.75rem;
+  }
+
+  .page:not(.page--nav-extended) .site-nav__list {
+    gap: 0.85rem;
+  }
+
+  .page:not(.page--nav-extended) .site-nav__link {
+    letter-spacing: 0.12em;
   }
 }
 
@@ -2815,49 +2659,16 @@ code {
   border-top: 1px solid var(--gold-hairline);
 }
 
-/* No orphaned words in the teaser's labels and lists when they wrap */
-.feature__kicker,
-.feature__status {
+/* No orphaned words when headings wrap */
+.coming-soon__title {
   text-wrap: balance;
 }
 
-.feature__summary,
-.feature__points li,
 .project-card__summary,
 .philosophy__lede,
 .philosophy__principle-text,
 .about__text p {
   text-wrap: pretty;
-}
-
-/* The verified Black program is fully readable at every width: below the
-   desktop layout, long lines wrap with a hanging indent beside their line
-   number instead of scrolling. */
-@media (max-width: 1099px) {
-  .feature__pre {
-    overflow-x: visible;
-    padding-right: 0.9rem;
-    white-space: pre-wrap;
-  }
-
-  .feature__pre .code-line {
-    position: relative;
-    display: inline-block;
-    width: 100%;
-    min-height: 1.75em;
-    padding-left: 4.4em;
-    vertical-align: top;
-    overflow-wrap: anywhere;
-  }
-
-  .feature__pre .code-line::before {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: 3.4em;
-    margin: 0;
-  }
 }
 
 /* 13. Project dossiers (Phase 04)
@@ -3267,15 +3078,20 @@ code {
   margin-bottom: var(--space-3);
 }
 
+/* The lattice is drawn by the items, not by a gold background showing
+   through the gaps (prelaunch correction): the list carries the top and
+   left rules and each item its own right and bottom rules. A complete
+   grid looks as before; an incomplete last row simply ends after its last
+   item, with no solid gold block in the unoccupied cells, at any column
+   count. */
 .dossier-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1px;
   max-width: none;
   margin: 0;
   padding: 0;
-  background: var(--gold-hairline);
-  border: 1px solid var(--gold-hairline);
+  border-top: 1px solid var(--gold-hairline);
+  border-left: 1px solid var(--gold-hairline);
 }
 
 .dossier-grid--count-2,
@@ -3287,6 +3103,9 @@ code {
   position: relative;
   padding: 1.4rem 1.4rem 1.5rem 2.6rem;
   background: linear-gradient(180deg, #131114, var(--void));
+  background-clip: padding-box;
+  border-right: 1px solid var(--gold-hairline);
+  border-bottom: 1px solid var(--gold-hairline);
 }
 
 .dossier-grid__item::before {
@@ -3486,9 +3305,13 @@ code {
     background: none;
   }
 
-  .artifact,
-  .dossier-grid__item {
+  .artifact {
     border: 1px solid CanvasText;
+  }
+
+  .dossier-grid,
+  .dossier-grid__item {
+    border-color: CanvasText;
   }
 }
 

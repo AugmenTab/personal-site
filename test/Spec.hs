@@ -30,8 +30,10 @@ import Site.Page (Layout (..), Page (..), Site (..))
 import Site.Path
 import Site.Routes
 import Site.Validate (PageProblem (..), activeContent, attributeValues, validatePages)
+import PublicationMode (loadPortfolioSite)
 import System.IO.Unsafe (unsafePerformIO)
 
+import ComingSoonTests (comingSoonTests)
 import ContentTests (contentTests)
 import DossierTests (dossierTests)
 import HomeTests (homeTests)
@@ -52,6 +54,7 @@ main =
       , dossierTests
       , phase05Tests
       , remediationTests
+      , comingSoonTests
       ]
 
 --------------------------------------------------------------------------------
@@ -60,7 +63,7 @@ main =
 -- | The real site, loaded from this repository's @content/@ exactly as the
 -- CLI loads it. Loaded once; a content error fails every test that uses it.
 theSite :: Site
-theSite = unsafePerformIO (loadSite ".")
+theSite = unsafePerformIO (loadPortfolioSite ".")
 {-# NOINLINE theSite #-}
 
 slug :: T.Text -> Slug
@@ -84,8 +87,8 @@ htmlOf = TE.decodeUtf8 . LBS.toStrict . renderPage (siteConfig theSite) . pageFo
 count :: T.Text -> T.Text -> Int
 count needle haystack = length (T.breakOnAll needle haystack)
 
--- | A minimal valid page for synthetic sites. It carries the @#contact@
--- id, which the shared navigation links to on the homepage.
+-- | A minimal valid page for synthetic sites. (The @#contact@ id the
+-- navigation links to is in the shared footer of every page.)
 stubPage :: Route -> [E.ChildHTML E.Main E.Body] -> Page
 stubPage route body =
   Page
@@ -93,7 +96,7 @@ stubPage route body =
     , pageTitle = "Stub"
     , pageDescription = "Stub page."
     , pageLayout = Interior
-    , pageMain = E.h1 [] [ E.text "Stub" ] : E.p [ A.id contactId ] [] : body
+    , pageMain = E.h1 [] [ E.text "Stub" ] : body
     }
 
 withPages :: [Page] -> Site
@@ -234,7 +237,7 @@ renderTests =
     , testCase "shared navigation links to routes, marking only the current page" $
         forM_ allRoutes $ \r -> do
           let html = htmlOf r
-          forM_ ["/\"", "/work/\"", "/writing/\"", "/about/\"", "/#contact\""] $ \href ->
+          forM_ ["/\"", "/work/\"", "/writing/\"", "/about/\"", "#contact\""] $ \href ->
             assertBool (show r <> " nav " <> T.unpack href) (("class=\"site-nav__link\" href=\"" <> href) `T.isInfixOf` html)
           let header = fst (T.breakOn "</header>" html)
               current = [ label | (label, route) <- [("Home", Home), ("Work", WorkIndex), ("Writing", WritingIndex), ("About", About)], route == r ]
@@ -244,7 +247,7 @@ renderTests =
     , testCase "the homepage keeps its approved major sections and hero CTAs" $ do
         let html = htmlOf Home
         forM_ [ "class=\"stage\"", "class=\"stage__art\"", "hero-plate-centre.webp", "hero-plate-left.webp", "hero-plate-right.webp"
-              , "class=\"hero__divider\"", "id=\"top\"", "id=\"black\"", "class=\"feature__code\"", "id=\"selected-work\""
+              , "class=\"hero__divider\"", "id=\"top\"", "id=\"selected-work\""
               , "class=\"project-card\"", "id=\"philosophy\"", "id=\"contact\"" ] $ \frag ->
           assertBool (T.unpack frag) (frag `T.isInfixOf` html)
         forM_ ["href=\"#selected-work\"", "class=\"button button--secondary\" href=\"/about/\""] $ \frag ->

@@ -91,10 +91,12 @@ test-suite site-test
   type: exitcode-stdio-1.0
   main-is: Spec.hs
   other-modules:
+      ComingSoonTests
       ContentTests
       DossierTests
       HomeTests
       Phase05Tests
+      PublicationMode
       RemediationTests
       Paths_personal_site
   hs-source-dirs:

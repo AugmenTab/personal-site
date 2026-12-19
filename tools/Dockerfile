@@ -1,4 +1,6 @@
-# Development-only tooling image (never part of the site build or CI):
+# Tooling image: never part of the site build. CI uses it for packaging,
+# smoke tests, the release guardrail tests and the workflow check (PyYAML).
+# It also serves development-only tools:
 #   - screenshots/: browser screenshots and checks (Playwright + Chromium)
 #   - art/: reconstruction of the hero plates from the owner's approved render
 #     (text/UI removal by inpainting, plate cutting), emblem preparation, and
@@ -13,7 +15,8 @@ RUN pip install --no-cache-dir --break-system-packages \
       numpy==2.1.3 \
       scipy==1.14.1 \
       pillow==11.0.0 \
-      opencv-python-headless==4.10.0.84
+      opencv-python-headless==4.10.0.84 \
+      pyyaml==6.0.2
 
 # Phase 06: axe-core, the accessibility rules engine, injected into pages by
 # tools/screenshots/phase06.py (never served by the site). Pinned version.

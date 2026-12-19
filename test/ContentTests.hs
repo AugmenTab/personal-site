@@ -1,7 +1,7 @@
 -- | Phase 02: content loading, Markdown safety and publication filtering.
 --
 -- Every test drives the real pipeline: fixture files are written to a
--- temporary source tree, loaded with 'loadContent' / 'loadSite', rendered
+-- temporary source tree, loaded with 'loadContent' / 'loadPortfolioSite', rendered
 -- through the real layout, and (where it matters) built with 'buildSite'.
 -- Safety assertions inspect the final HTML, not an intermediate tree.
 module ContentTests
@@ -38,11 +38,11 @@ import Site.Build
 import Site.Content.Load (ContentError (..), loadContent)
 import Site.Content.Markdown (Document (..), MarkdownError, Section (..), headingSlug, parseDocument)
 import Site.Content.Types
-import Site.Definition (siteFrom)
 import Site.Layout (renderPage)
 import Site.Page (Page (..), Site (..))
 import Site.Routes
 import Site.Validate (activeContent, attributeValues)
+import PublicationMode (loadPortfolioSite, portfolioSiteFrom)
 
 contentTests :: TestTree
 contentTests =
@@ -133,7 +133,7 @@ renderDemo body extra =
     loaded <- loadContent root
     pure $ do
       content <- loaded
-      let s = siteFrom content
+      let s = portfolioSiteFrom content
           route = WorkDetail (slugOf "demo")
       case filter ((== route) . pageRoute) (sitePages s) of
         [page] -> Right (TE.decodeUtf8 (LBS.toStrict (renderPage (siteConfig s) page)))
@@ -513,7 +513,7 @@ publishingTests =
           , ("content/projects/secret/body.md", "## Secret\n\n![Secret diagram](diagram.svg)\n")
           , ("content/projects/secret/secret-art.svg", svg)
           , ("content/projects/secret/diagram.svg", svg) ] $ \root -> do
-            s <- loadSite root
+            s <- loadPortfolioSite root
             let out = root </> "dist"
             _ <- buildSite BuildConfig { sourceRoot = root, outputDir = out } s
             files <- listFiles out
@@ -527,7 +527,7 @@ publishingTests =
         withSource
           [ ("content/writing/notes/article.json", articleJson "notes" "draft")
           , ("content/writing/notes/body.md", "## Draft\n") ] $ \root -> do
-            s <- loadSite root
+            s <- loadPortfolioSite root
             let routes = map pageRoute (sitePages s)
                 render p = TE.decodeUtf8 (LBS.toStrict (renderPage (siteConfig s) p))
             assertBool "writing index" (WritingIndex `elem` routes)
@@ -547,7 +547,7 @@ publishingTests =
           , ("content/writing/first-post/body.md", "Intro.\n\n## Part one\n\nText.\n")
           , ("content/writing/draft-post/article.json", articleJson "draft-post" "draft")
           , ("content/writing/draft-post/body.md", "## Hidden\n") ] $ \root -> do
-            s <- loadSite root
+            s <- loadPortfolioSite root
             let out = root </> "dist"
             _ <- buildSite BuildConfig { sourceRoot = root, outputDir = out } s
             files <- listFiles out
@@ -562,7 +562,7 @@ publishingTests =
             assertBool "lists the article" ("href=\"/writing/first-post/\"" `isInfixOf` index)
             assertBool "no Coming soon once published" (not ("Coming soon." `isInfixOf` index))
     , testCase "the real site has a Writing index with no articles: Coming soon" $ do
-        s <- loadSite "."
+        s <- loadPortfolioSite "."
         let routes = map pageRoute (sitePages s)
         assertBool "writing route" (WritingIndex `elem` routes)
         [ r | r@(WritingArticle _) <- routes ] @?= []
@@ -582,7 +582,7 @@ publishingTests =
             map (slugText . projectSlug) (featuredProjects content) @?= ["d-fourth", "c-third"]
     , testCase "built output contains no Markdown or JSON sources" $
         withSystemTempDirectory "site-out" $ \tmp -> do
-          s <- loadSite "."
+          s <- loadPortfolioSite "."
           _ <- buildSite BuildConfig { sourceRoot = ".", outputDir = tmp </> "dist" } s
           files <- listFiles (tmp </> "dist")
           assertBool (show files) (not (any (\f -> ".md" `isSuffixOf` f || ".json" `isSuffixOf` f) files))
@@ -600,7 +600,7 @@ reliabilityTests =
         withSource (demoWithBody "## Fine\n") $ \root -> do
           let out = root </> "dist"
               config = BuildConfig { sourceRoot = root, outputDir = out }
-          _ <- loadSite root >>= buildSite config
+          _ <- loadPortfolioSite root >>= buildSite config
           before <- readTree out
           forM_
             [ ("content/projects/demo/body.md", "## Fine\n\n<script>alert(1)</script>\n")
@@ -608,7 +608,7 @@ reliabilityTests =
             , ("content/projects/demo/project.json", projectJson "demo" [("development_status", Just "done")]) ] $ \(file, bytes) -> do
               original <- BS.readFile (root </> file)
               BS.writeFile (root </> file) bytes
-              result <- try (loadSite root >>= buildSite config)
+              result <- try (loadPortfolioSite root >>= buildSite config)
               case result of
                 Left (InvalidContent _) -> pure ()
                 Left other -> assertFailure ("unexpected error: " <> show other)
@@ -622,7 +622,7 @@ reliabilityTests =
           ( demoWithBody "## Fine\n"
               <> [ ("content/projects/broken/project.json", projectJson "broken" [])
                  , ("content/projects/broken/body.md", "## Bad\n\n[x](javascript:alert(1))\n") ] ) $ \root -> do
-            result <- try (loadSite root)
+            result <- try (loadPortfolioSite root)
             case result of
               Left (InvalidContent errs) ->
                 [ f | ContentError f _ <- errs ] @?= ["content/projects/broken/body.md"]
@@ -631,9 +631,9 @@ reliabilityTests =
             Dir.doesPathExist (root </> "dist") >>= assertBool "nothing written" . not
     , testCase "repeated content builds are byte-identical" $
         withSource (demoWithBody "## A\n\n- x\n\n```\ncode\n```\n") $ \root -> do
-          s <- loadSite root
+          s <- loadPortfolioSite root
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "a" } s
-          s' <- loadSite root
+          s' <- loadPortfolioSite root
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "b" } s'
           a <- readTree (root </> "a")
           b <- readTree (root </> "b")
