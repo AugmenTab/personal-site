@@ -619,12 +619,17 @@ retention setting (90 days by default, public for a public repository).
 
 ### Build duration and caching
 
-- **Cold run.** With no cache, Stack builds GHC's package set, Brigid and
-  the site from source: about 7.5 minutes locally (README, "Builds"),
-  expected to be longer on a hosted runner, plus about 3–5 minutes for the
-  toolchain images, the browser smoke tests and the guardrail tests. The
-  job timeouts (90 minutes for `verify`, 75 for `deploy`) leave generous
-  room; they have not yet been measured on GitHub.
+- **Cold run (measured).** With no cache, Stack builds GHC's package set,
+  Brigid and the site from source. The first `verify` run on GitHub
+  (ubuntu-24.04, pull request #3, 2026-12-19) took **25 minutes**: 1.5 for
+  the toolchain images, 23.3 for the release dry run (almost all of it the
+  cold Haskell build), and under 10 seconds for the guardrail and workflow
+  checks. The job timeouts (90 minutes for `verify`, 75 for `deploy`)
+  leave room for a slow runner.
+- **First push to `main`.** Pull requests never save the cache, so the
+  first `verify` on `main` is also cold (about 25 minutes). It saves the
+  cache when it finishes, before `deploy` starts, so that run's `deploy`
+  and every later run restore it.
 - **Warm run.** The Stack root is bind-mounted from the runner
   (`.github/compose.ci.yaml`) and cached with `actions/cache` under
   `stack-v1-<Dockerfile hash>-<stack.yaml, stack.yaml.lock, package.yaml
