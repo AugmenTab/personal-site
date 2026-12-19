@@ -3,22 +3,33 @@
 The site is hosted on **Cloudflare Workers Static Assets** as an assets-only
 Worker named `tylerbaum`. The Haskell generator is the only thing that
 produces the site. Cloudflare serves the files it produced, packaged by
-`scripts/release.sh`, and nothing builds on Cloudflare or in CI.
+`scripts/release.sh`, and nothing builds on Cloudflare.
 
-Production publication is always a deliberate, manual act by the owner:
+**`main` is production.** Every push to `main` runs the GitHub Actions
+workflow [`.github/workflows/site.yml`](../../.github/workflows/site.yml):
+verification first, then, only if it passed, an automatic deployment of
+that exact commit. There is no approval step. Pull requests are verified
+the same way, without credentials, and never deploy.
 
-```sh
-scripts/release.sh deploy --confirm <full commit SHA>
+```text
+pull request to main ──► verify ─────────────────────────────► pass / fail
+push to main ──────────► verify ──► deploy (environment "production")
+                                     scripts/ci-deploy.sh SHA
+                                       └► scripts/release.sh deploy --confirm SHA --verify-remote
 ```
 
-Nothing else publishes: not a push to `main`, not a build, and not a test
-or a dry run.
+Branch protection (section 13, step 6) decides **who** can update `main`;
+the workflow deploys **any** valid new tip of `main`, documentation-only
+changes included.
 
-> **Status (Phase 07):** the tooling is complete and tested locally,
-> including local Cloudflare emulation. **No Cloudflare account, token,
-> Worker, domain or DNS record has been created or changed**, and nothing
-> has been deployed. Operations that need a real account are marked
-> *untested on Cloudflare* below.
+> **Status:** the workflow, the CI entry point and the release tooling are
+> complete and tested with fake Docker, Git and Wrangler, and the release
+> dry run passes against local Cloudflare emulation. **No Cloudflare
+> account, token, Worker, domain, DNS record, GitHub environment or secret
+> has been created or changed by the implementation, and nothing has been
+> deployed.** The first real deployment happens when the owner completes
+> [Owner setup](#13-owner-setup) and merges into `main`. Operations that
+> need a real account are marked *untested on Cloudflare* below.
 
 ## Contents
 
@@ -28,12 +39,14 @@ or a dry run.
 4. [Running tests](#4-running-tests)
 5. [Packaging](#5-packaging)
 6. [Dry run](#6-dry-run)
-7. [Manual production release](#7-manual-production-release)
+7. [Manual production release (fallback)](#7-manual-production-release-fallback)
 8. [Post-release verification](#8-post-release-verification)
 9. [Rollback](#9-rollback)
 10. [Recovery from partial failure](#10-recovery-from-partial-failure)
-11. [Future manually triggered CI deployment](#11-future-manually-triggered-ci-deployment)
+11. [Automatic deployment from main](#11-automatic-deployment-from-main)
 12. [Known provider-specific limitations](#12-known-provider-specific-limitations)
+13. [Owner setup](#13-owner-setup)
+14. [Inspecting a failed deployment](#14-inspecting-a-failed-deployment)
 
 Reference: [Security headers](#security-headers), [Caching](#caching),
 [HTTPS and HSTS](#https-and-hsts), [What gets published](#what-gets-published).
@@ -82,7 +95,10 @@ fails.
 
 Deployment uses an **API token** from the environment. It never uses an
 interactive browser login, and it never uses a token stored in a file in
-this repository.
+this repository. For automatic deployments the token and account ID are
+secrets of the GitHub `production` environment ([Owner setup](#13-owner-setup));
+the steps below create the token, and step 4 applies only to a manual
+release from your own machine.
 
 1. In the Cloudflare dashboard, go to **My Profile → API Tokens → Create
    Token** and start from **Custom token**.
@@ -99,7 +115,8 @@ this repository.
    *Untested on Cloudflare:* this exact permission set has not been
    exercised. If a command reports a missing permission, add only the one
    it names.
-3. Set an expiry date and, if you like, IP filtering.
+3. Set an expiry date. Do not add IP filtering for the CI token: GitHub-hosted
+   runners have no fixed addresses.
 4. Export the token and account ID in the shell that runs the release:
 
    ```sh
@@ -111,6 +128,10 @@ How the credentials are handled:
 
 - `scripts/release.sh` checks only that both variables are set. It never
   prints, logs or records their values.
+- In GitHub Actions only the `deploy` job, which runs in the `production`
+  environment, can read the two secrets, and only two of its steps receive
+  them: the check that they are configured, and the deployment itself. The
+  `verify` job, and so every pull request, runs with none.
 - Only the `wrangler-deploy` Compose service receives them, and only
   `deploy`, `versions` and `rollback` use that service.
 - The `wrangler` and `wrangler-dev` services that run dry runs and local
@@ -126,8 +147,11 @@ The deploy refuses if `wrangler whoami` with the token does not list
 
 These are owner actions. The release script never performs them.
 
-1. **The Worker.** The first `deploy` creates the `tylerbaum` Worker in the
-   account. No dashboard step is needed beforehand.
+1. **The Worker.** The first `deploy` (normally the first automatic
+   deployment after the owner merges) creates the `tylerbaum` Worker in the
+   account. No dashboard step is needed beforehand. Do **not** connect the
+   repository to Cloudflare's own Git integration (Workers Builds): GitHub
+   Actions is the only deployment pipeline.
 2. **workers.dev.** By default, Cloudflare also serves a deployed Worker at
    `https://tylerbaum.<your-subdomain>.workers.dev`.
    - That address is useful for the first deploy: smoke-test it before
@@ -167,7 +191,8 @@ a side effect.
 | --- | --- |
 | Haskell tests | `docker compose run --rm site-build stack test` |
 | Content, routes and rendered-page validation | `docker compose run --rm site-build stack exec -- site check` |
-| Release guardrail tests: 54 cases with fake `docker`, `git` and `wrangler`, which never reach Docker, Git, the network or Cloudflare | `docker compose --profile release run --rm -T release sh tests/release/run-tests.sh` |
+| Release guardrail tests: 82 cases with fake `docker`, `git` and `wrangler`, which never reach Docker, Git, the network or Cloudflare (including the CI entry point `scripts/ci-deploy.sh`: events, branches, stale and superseded commits, missing secrets, wrong account, failed Wrangler deploys, smoke failures, rollback information) | `docker compose --profile release run --rm -T release sh tests/release/run-tests.sh` |
+| Workflow guardrails: the structure of `.github/workflows/site.yml` (triggers without path filters, pinned actions, permissions, secrets only in the deploy job, the production environment and concurrency, cache saves only from `main`) | `docker compose --profile release run --rm -T release python3 tests/release/check_workflow.py` |
 | Browser suites (Phases 03 to 06) | see the README, "Screenshots" and "Accessibility, performance and deterministic captures" |
 
 `scripts/release.sh check` runs the first two, plus:
@@ -236,18 +261,28 @@ completed `dist/` after a successful build.
 
 ### What gets published
 
-There are 42 files: the generator's 41 plus `_headers`. Since post-Phase 07
-update 1, `writing/` is always published, and the owner's résumé is
-published at `/resume.pdf`.
+What is published depends on the **publication mode**,
+`settingsPublication` in `src/Site/Settings.hs`. Production uses
+`ComingSoon`; the generator does not render Work, Writing, project or
+article pages, their media, or the Work filter script at all (they are
+absent, not hidden), so they are not in the manifest, the sitemap or the
+package. Returning to the portfolio is a deliberate change of that one
+setting to `Portfolio`, reviewed and merged like any other change.
+
+In `ComingSoon` mode there are 31 files: the generator's 30 plus
+`_headers`.
 
 | Group | Files |
 | --- | --- |
-| Pages | 8 HTML pages: `index.html`, `404.html`, `about/`, `work/`, `work/black/`, `work/brigid/`, `work/paranoia-engine/`, `writing/` (a "Coming soon." page until an article is published) |
-| Generated | `sitemap.xml`, `robots.txt` |
-| Assets | 26 files under `assets/`: brand, fonts and their OFL licences, images, `styles/site.css`, `scripts/work-filter.js` |
-| Media | 4 project SVGs under `media/` |
-| Résumé | `resume.pdf`, copied from `content/resume.pdf`; linked from the nav and footer, not listed in the sitemap |
+| Pages | 3 HTML pages: `index.html` (hero and "More to come."), `about/`, `404.html` |
+| Generated | `sitemap.xml` (`/` and `/about/`), `robots.txt` |
+| Assets | 24 files under `assets/`: brand, fonts and their OFL licences, images, `styles/site.css` |
+| Résumé | `resume.pdf`, copied from `content/resume.pdf`; linked from the nav, the homepage and the footer, opening in a new tab; not listed in the sitemap |
 | Provider | `_headers`, read by Cloudflare and not served |
+
+In `Portfolio` mode the generator adds `work/`, every published project's
+page and media, `writing/` and every published article, and
+`assets/scripts/work-filter.js` (42 files with the current content).
 
 These are never published:
 
@@ -286,7 +321,13 @@ It needs no credentials and changes nothing on Cloudflare. Evidence is in
 `.release/evidence/` (`wrangler-dry-run.log`, `smoke-local.txt` and
 `.json`, `emulation.log`).
 
-## 7. Manual production release
+## 7. Manual production release (fallback)
+
+Production normally deploys itself from `main` (section 11). Everything in
+this section describes what that automatic deployment runs, and how to run
+it by hand if GitHub Actions is unavailable. A manual release publishes the
+same commit as `main`'s own run would, so it cannot conflict with it; if a
+run is in progress, wait for it instead.
 
 Run all of this from a clean checkout of `main`:
 
@@ -310,7 +351,12 @@ first failure:
    - local `main` equals the last-fetched `origin/main`.
      - The comparison uses local refs only. It makes no network request,
        so run `git fetch` first for an up-to-date comparison.
-     - With no `origin/main` ref, the deploy prints a note and continues;
+     - With no `origin/main` ref, the deploy prints a note and continues.
+     - With `--verify-remote` (always used by CI), it also reads `main`
+       from the remote with `git ls-remote` immediately before publishing,
+       after packaging and confirmation. If `main` has moved on, it
+       publishes nothing and exits 3 ("superseded"); if the remote cannot
+       be read, it refuses (exit 2);
    - no tracked changes and no untracked files;
    - the configuration passes the checks above;
    - both credential variables are set.
@@ -373,17 +419,24 @@ exactly.
 - canonical and `og:url` are `https://tylerbaum.dev` plus the path;
 - internal links and fragments resolve;
 - the homepage has `#contact`;
-- Work links every published project.
+- if Work is published, it links every published project;
+- if Work or Writing is not published (the sitemap does not list it), its
+  index, project pages, media and script all return 404.
 
 **Browser checks** (Playwright, desktop and 390 px):
 
 - no console errors or CSP violations;
 - no horizontal overflow;
-- nav to Work works;
-- search and every category chip narrow the list;
-- the compact project index opens;
-- without JavaScript, all project cards show, no inert controls show, and
-  every homepage section is present.
+- the nav's Contact reaches the current page's `#contact`, without leaving
+  the page;
+- every résumé link has `target="_blank"` and `rel="noopener noreferrer"`,
+  and clicking the nav's Resume opens `/resume.pdf` in a new tab while the
+  page stays put;
+- if Work is published: nav to Work works, search and every category chip
+  narrow the list, and the compact project index opens; if not, no page
+  links to Work or Writing;
+- without JavaScript, every project card shows (when Work is published),
+  no inert controls show, and every homepage section is present.
 
 Also, by hand:
 
@@ -392,6 +445,24 @@ Also, by hand:
   browser matrix).
 
 ## 9. Rollback
+
+**Preferred: revert on `main`.** Because `main` is production, the
+normal way back is a revert commit (`git revert <bad commit>`, through a
+pull request if branch protection requires one). Merging it runs the full
+verification and deploys the reverted site automatically, and `main` once
+again describes what is live.
+
+**Emergency: restore the previous Worker version.** If the site is broken
+and you cannot wait for a verified build (about 10–20 minutes with a warm
+cache), restore the previous version directly with the steps below, from
+your own machine, or in the Cloudflare dashboard (Workers & Pages →
+`tylerbaum` → Deployments → the previous version → Rollback). Then revert
+or fix `main` promptly: **the next push to `main` deploys `main` again**,
+replacing the rolled-back version.
+
+The previous version's ID is in the failed run's job summary ("Previous
+version (rollback target)") and in its `deployment-<sha>` artifact
+(`deployments.log`, column `previous=`).
 
 Cloudflare keeps previous Worker versions. A rollback makes an earlier
 version serve 100% of traffic again. According to Cloudflare's
@@ -451,39 +522,133 @@ deploy: deploy, deploy again, roll back, then smoke-test.
 | Smoke tests failed after deploy | New version live, possibly broken | The script prints `rollback <previous> --confirm`. Roll back first, then investigate with the evidence in `.release/evidence/` |
 | `--strict` refused (remote changes) | Production untouched | Someone changed the Worker outside this repository (the dashboard). Find out what, decide, and do not bypass with a force flag |
 | Local `dist/` broken by an interrupted build | Production untouched | The generator refuses to continue after an interrupted promotion. Follow its message, or remove `dist/` and rebuild |
+| CI: "superseded" (notice, job succeeded) | Production untouched by this run | Nothing to do: a newer commit is on `main` and its own run deploys it |
+| CI: job cancelled or timed out during `wrangler deploy` | As for "During `wrangler deploy`" above | Check `scripts/release.sh versions` or the dashboard; then "Re-run failed jobs" (section 14) |
 
-## 11. Future manually triggered CI deployment
+## 11. Automatic deployment from main
 
-**Decision: deferred. There is no workflow in this repository.** Nothing
-deploys on push or merge, and that must stay true.
+The workflow is [`.github/workflows/site.yml`](../../.github/workflows/site.yml).
+It has two jobs and no path filters, so documentation-only changes are
+verified and deployed too.
 
-Why:
+### Verification (`verify`): every pull request to main and every push to main
 
-- **A cold build is expensive.** A cold Haskell build of the dependency
-  tree, including Brigid and its generators, takes about 7.5 minutes even
-  locally with Docker (README, "Builds").
-- **A hosted runner would pay that every time.** It would need either that
-  cost on every run or a large Stack-cache upload and download cycle whose
-  benefit has not been measured.
-- **The local path already works.** It is fully validated and
-  reproducible.
+Runs with `contents: read` only, **no secrets and no environment**, and
+never publishes:
 
-If it is added later, it must:
+1. checks out the commit without persisting the GitHub token;
+2. restores the Stack cache (see below);
+3. builds the pinned toolchain images (`site-build`, `release`, `wrangler`);
+4. `scripts/release.sh dry-run`: Haskell tests, `site check` (content,
+   routes, rendered pages, links), a fresh build, the `dist/` inventory
+   against the generator's manifest, exact-allowlist packaging with hashes,
+   `wrangler deploy --dry-run` without credentials, the smoke tests (HTTP,
+   HTML, leak and withheld-section probes, browser at desktop and phone
+   widths including keyboard-free Contact and résumé checks and the
+   no-JavaScript view, CSP and console errors) against Cloudflare's local
+   runtime, and re-verification of the package;
+5. the release guardrail tests (`tests/release/run-tests.sh`, all fakes);
+6. the workflow guardrails (`tests/release/check_workflow.py`);
+7. uploads a filtered verification record (below);
+8. on pushes to `main` only, saves the Stack cache.
 
-- use `workflow_dispatch` only, with an explicit `commit` input that must
-  equal a commit on `main` or an approved release tag;
-- run in a protected `production` GitHub environment with required
-  reviewers.
-  - Check that required-reviewer protection is actually enabled in the
-    repository settings. Naming the environment is not enough.
-- set `concurrency: production-deploy` with `cancel-in-progress: false`;
-- keep the token and account ID as environment secrets;
-- run exactly `scripts/release.sh package`, then `deploy --confirm
-  ${{ inputs.commit }}`, with `RELEASE_NONINTERACTIVE_CONFIRM` set from the
-  input;
-- upload `.release/evidence/` as a workflow artifact;
-- measure first: one run with a cold cache and one with a restored Stack
-  cache, recording time and cache size, before committing to it.
+A newer push to the same pull request cancels its older verification;
+runs for `main` are never cancelled.
+
+### Deployment (`deploy`): pushes to main only, after verification passes
+
+- `if: github.event_name == 'push' && github.ref == 'refs/heads/main'`, and
+  `needs: verify`: a pull request, another branch, or a failed verification
+  never reaches it.
+- **Environment `production`.** Its two secrets reach this job only, and
+  only two of its steps: the check that they are configured (it fails the
+  job, naming the missing secret, before any build) and the deployment.
+- **Concurrency group `production-deploy`, `cancel-in-progress: false`.**
+  One production deployment runs at a time and a started one is never
+  cancelled. GitHub keeps at most one run waiting: when a third push
+  arrives, the older waiting run is cancelled before it starts; it never
+  published anything.
+- Checks out **exactly `github.sha`**, then runs
+  `scripts/ci-deploy.sh "$GITHUB_SHA"`, which:
+  1. refuses (exit 2) unless the event is a push, the ref is
+     `refs/heads/main`, the SHA is the triggering commit, and the checkout's
+     `HEAD` is that commit;
+  2. reads `main` from the remote: if it has moved on, the run is
+     **superseded**: nothing is built or published, the job succeeds with a
+     notice, and the newer commit's own run deploys it;
+  3. turns CI's detached checkout into an attached `main` at exactly that
+     commit, with `origin/main` set to the remote tip it just read, which
+     is the checkout `release.sh deploy` requires;
+  4. runs `scripts/release.sh deploy --confirm SHA --verify-remote` with
+     the documented `RELEASE_NONINTERACTIVE_CONFIRM` phrase. Every safeguard
+     of section 7 applies unchanged, plus a second remote check
+     immediately before publishing (a superseded result again publishes
+     nothing and succeeds);
+  5. writes the job summary: commit, Worker version, previous version
+     (the rollback target), package digest and smoke result; or, on
+     failure, whether anything was published and where to look.
+- There is no approval step and no wait timer: a verified push to `main`
+  is live within the run.
+- A failed post-deployment smoke test fails the job but never rolls back
+  automatically (section 9).
+
+Cloudflare's own Git integration (Workers Builds) must stay disconnected:
+GitHub Actions is the only pipeline.
+
+### First deployment: workers.dev, then tylerbaum.dev
+
+Until the custom domain is attached, set the **environment variable**
+(not a secret) `RELEASE_SMOKE_URL` on the `production` environment to the
+Worker's workers.dev address, so the post-deployment smoke tests check the
+address that exists. Once the domain is attached and verified, delete the
+variable: the smoke tests then check `https://tylerbaum.dev`. See section 13.
+
+### Artifacts and logs
+
+| Artifact | From | Contents | Kept |
+| --- | --- | --- | --- |
+| `verification-<sha>` | `verify` | `release.json`, `SHA256SUMS`, `manifest.txt`, the local smoke report, the Wrangler dry-run log | 14 days |
+| `deployment-<sha>` | `deploy` | `deployments.log` (commit, version, previous version, digest), `release.json`, `SHA256SUMS`, `manifest.txt`, the production smoke report | 90 days |
+
+Never uploaded: the evidence directory as a whole, Wrangler's account
+listings (`deployments-before.json`, which includes account member
+e-mail addresses), build logs, sources or credentials. The job logs
+contain build and test output; GitHub masks secret values in logs, and the
+scripts never print them. Logs and artifacts follow the repository's
+retention setting (90 days by default, public for a public repository).
+
+### Build duration and caching
+
+- **Cold run.** With no cache, Stack builds GHC's package set, Brigid and
+  the site from source: about 7.5 minutes locally (README, "Builds"),
+  expected to be longer on a hosted runner, plus about 3–5 minutes for the
+  toolchain images, the browser smoke tests and the guardrail tests. The
+  job timeouts (90 minutes for `verify`, 75 for `deploy`) leave generous
+  room; they have not yet been measured on GitHub.
+- **Warm run.** The Stack root is bind-mounted from the runner
+  (`.github/compose.ci.yaml`) and cached with `actions/cache` under
+  `stack-v1-<Dockerfile hash>-<stack.yaml, stack.yaml.lock, package.yaml
+  hash>`. With a hit, only the site itself compiles.
+- **Isolation.** Pull requests only **restore** caches; only pushes to
+  `main` save them. GitHub additionally scopes a pull request's own caches
+  to that pull request, so nothing a pull request builds can be restored by
+  a `main` or production run.
+- A dependency change misses the exact key, restores the newest entry for
+  the same toolchain, rebuilds what changed, and `main` saves a fresh
+  entry. Old entries age out (7 days unused) or under the 10 GB repository
+  limit; one entry is expected to be well under 1 GB, unmeasured.
+- **Not cached:** Docker image layers. The images are rebuilt from pinned
+  bases on every run (a few minutes); caching them would add a second,
+  larger cache for little gain.
+
+### Pinned actions
+
+`actions/checkout`, `actions/cache/{restore,save}` and
+`actions/upload-artifact` are pinned to full commit SHAs, with the tag in a
+comment. `tests/release/check_workflow.py` fails verification if any step
+uses an unpinned action, if secrets appear outside the deploy job, if path
+filters or other triggers appear, or if the deploy condition, environment
+or concurrency change.
 
 ## 12. Known provider-specific limitations
 
@@ -518,6 +683,80 @@ If it is added later, it must:
     in both directions.
 - **workers.dev and preview URLs** remain reachable unless disabled in the
   dashboard (section 3).
+
+
+## 13. Owner setup
+
+Only the owner does these steps; the implementation did none of them, and
+no credential has ever been in the repository.
+
+1. **Cloudflare account.** Sign in, or create one. Note the **account ID**
+   (dashboard → Workers & Pages → right-hand column).
+2. **API token.** Create a token with exactly the permissions in
+   section 2 (Workers Scripts: Edit; Account Settings: Read; Memberships:
+   Read; this account only; no IP filtering, since GitHub's runners have no
+   fixed addresses), with an expiry you are willing to rotate. Copy it once
+   into step 4; do not store it anywhere else.
+3. **GitHub environment.** Repository → Settings → Environments → New
+   environment → `production`.
+   - Deployment branches and tags: **Selected branches and tags** → add
+     the rule `main`.
+   - Required reviewers: **none**. Wait timer: **none**. (Automatic
+     deployment is intended.)
+4. **Secrets**, on the `production` environment (not repository secrets):
+   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+   For the first deployment, also add the environment **variable**
+   `RELEASE_SMOKE_URL` = `https://tylerbaum.<your-subdomain>.workers.dev`
+   (Workers & Pages → your account's workers.dev subdomain).
+5. **Actions settings.** Settings → Actions → General: allow GitHub's own
+   actions (`actions/*`); "Workflow permissions": read repository contents.
+6. **Branch protection** for `main` (a ruleset or classic protection):
+   require a pull request; require the status check **"Verify (tests,
+   build, package, Cloudflare dry run, smoke)"**; block force pushes and
+   deletions. This decides who can deploy, since every push to `main`
+   publishes.
+7. **Merge the implementation pull request.** The push to `main` runs
+   verification, then the first deployment, which creates the `tylerbaum`
+   Worker. Watch it under Actions → site.
+8. **Verify workers.dev.** Open the workers.dev address: the homepage,
+   About, the résumé, the 404 page. The job summary lists the version.
+9. **Attach the domain** (section 3): Workers & Pages → `tylerbaum` →
+   Settings → Domains & Routes → Add → Custom domain → `tylerbaum.dev`.
+   Wait for the certificate, then check `https://tylerbaum.dev`.
+   Then delete the `RELEASE_SMOKE_URL` variable, so later deployments
+   smoke-test the real domain. Optionally disable workers.dev and preview
+   URLs (section 3) and verify `scripts/release.sh smoke --url
+   https://tylerbaum.dev/` from your machine.
+10. **Afterwards:** see section 14 for failures, section 9 for rollback.
+
+## 14. Inspecting a failed deployment
+
+1. **Open the run** (Actions → site → the failed run). The job summary says
+   which of these happened:
+   - **refused**: wrong event, branch or commit (should not happen with
+     the workflow as written);
+   - **credentials missing**: the "Check the production credentials are
+     configured" step names the missing secret; add it (section 13) and
+     re-run;
+   - **failed, nothing recorded**: tests, `site check`, packaging, the
+     account check (`wrangler whoami` cannot see the account: wrong token
+     or account ID) or `wrangler deploy` failed. A failure before
+     `wrangler deploy` leaves production untouched; if `wrangler deploy`
+     itself failed, check which version is live (section 10);
+   - **deployed, smoke tests failed**: the new version is live; the summary
+     names the previous version. Roll back (section 9) if the site is
+     broken;
+   - **superseded** (notice, success): a newer commit took over; nothing to
+     do.
+2. **Download the artifact** (`deployment-<sha>` or `verification-<sha>`)
+   for hashes, the manifest and the smoke report.
+3. **Reproduce locally** without credentials: `git switch --detach <sha>`
+   then `scripts/release.sh dry-run`.
+4. **Re-run.** For a transient failure (network, Cloudflare API), use **Re-run
+   failed jobs** on the run. This is safe: the re-run deploys the same
+   commit, and only if it is still the tip of `main`; otherwise it is
+   superseded and publishes nothing. For a real fault, push a fix (or a
+   revert) to `main` instead; that run deploys it.
 
 ---
 

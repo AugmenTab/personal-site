@@ -45,7 +45,9 @@ layouts.
    speculatively.
 
 7. **Verified excerpts are tested, not trusted.** The accepted Black
-   program must equal the homepage teaser's `blackExample`; the rejected
+   program must equal the homepage teaser's `blackExample` (since
+   [ADR 0005](0005-publication-mode.md): a verified copy kept in the test,
+   as the teaser is gone); the rejected
    one must have the `cast` at the MANIFEST's 8:12; the Brigid excerpt must
    appear verbatim in `src/Site/Pages/Work.hs`.
 
