@@ -96,13 +96,19 @@ fails.
 Deployment uses an **API token** from the environment. It never uses an
 interactive browser login, and it never uses a token stored in a file in
 this repository. For automatic deployments the token and account ID are
-secrets of the GitHub `production` environment ([Owner setup](#13-owner-setup));
-the steps below create the token, and step 4 applies only to a manual
-release from your own machine.
+secrets of the GitHub `production` environment ([Owner setup](#13-owner-setup)).
 
-1. In the Cloudflare dashboard, go to **My Profile → API Tokens → Create
-   Token** and start from **Custom token**.
-2. Give it the narrowest permissions that work. As a starting point:
+Steps 1–3 are done **in the Cloudflare dashboard** and create the token.
+Step 4 is **in your own shell**, and only for a manual release from your
+machine; for automatic deployments the token goes into GitHub instead
+(section 13, step 4).
+
+1. **In Cloudflare** (dash.cloudflare.com): the profile icon at the top
+   right → **My Profile** → **API Tokens** → **Create Token** → **Custom
+   token** → **Get started**. (This is Cloudflare's user profile, not
+   GitHub's, and not the account-level "Account API Tokens" page.)
+2. **In Cloudflare**, give it the narrowest permissions that work. As a
+   starting point:
    - **Account → Workers Scripts → Edit**: upload versions, deploy and
      roll back.
    - **Account → Account Settings → Read** and **User → Memberships →
@@ -115,9 +121,12 @@ release from your own machine.
    *Untested on Cloudflare:* this exact permission set has not been
    exercised. If a command reports a missing permission, add only the one
    it names.
-3. Set an expiry date. Do not add IP filtering for the CI token: GitHub-hosted
-   runners have no fixed addresses.
-4. Export the token and account ID in the shell that runs the release:
+3. **In Cloudflare**, set an expiry date (TTL). Do not add IP filtering for
+   the CI token: GitHub-hosted runners have no fixed addresses. Then
+   **Continue to summary → Create Token**. Cloudflare shows the token only
+   once.
+4. **Manual releases only, in your own shell:** export the token and
+   account ID in the shell that runs the release:
 
    ```sh
    export CLOUDFLARE_API_TOKEN=...      # never commit, never paste into files in the repo
@@ -695,20 +704,23 @@ or concurrency change.
 Only the owner does these steps; the implementation did none of them, and
 no credential has ever been in the repository.
 
-1. **Cloudflare account.** Sign in, or create one. Note the **account ID**
-   (dashboard → Workers & Pages → right-hand column).
-2. **API token.** Create a token with exactly the permissions in
-   section 2 (Workers Scripts: Edit; Account Settings: Read; Memberships:
-   Read; this account only; no IP filtering, since GitHub's runners have no
-   fixed addresses), with an expiry you are willing to rotate. Copy it once
-   into step 4; do not store it anywhere else.
-3. **GitHub environment.** Repository → Settings → Environments → New
+1. **Cloudflare account (in Cloudflare).** Sign in, or create one. Note
+   the **account ID** (dashboard → Workers & Pages → right-hand column),
+   and the account's **workers.dev subdomain** (chosen the first time you
+   open Workers & Pages).
+2. **API token (in Cloudflare).** Follow section 2, steps 1–3 (Workers
+   Scripts: Edit; Account Settings: Read; Memberships: Read; this account
+   only; no IP filtering, since GitHub's runners have no fixed addresses;
+   an expiry you are willing to rotate). Skip its step 4. Keep the token on
+   screen and copy it straight into GitHub in step 4 below; do not store it
+   anywhere else.
+3. **GitHub environment (in GitHub).** Repository → Settings → Environments → New
    environment → `production`.
    - Deployment branches and tags: **Selected branches and tags** → add
      the rule `main`.
    - Required reviewers: **none**. Wait timer: **none**. (Automatic
      deployment is intended.)
-4. **Secrets**, on the `production` environment (not repository secrets):
+4. **Secrets (in GitHub)**, on the `production` environment (not repository secrets):
    `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
    For the first deployment, also add the environment **variable**
    `RELEASE_SMOKE_URL` = `https://tylerbaum.<your-subdomain>.workers.dev`
