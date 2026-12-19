@@ -115,20 +115,23 @@ not offer.
    <https://dash.cloudflare.com/?to=/:account/settings/profile/api-tokens>)
    → **Create token**. Give it a name, such as
    `github-actions-tylerbaum-deploy`.
-2. **In Cloudflare, under Policies**, choose **Start from scratch**, then
-   add, choosing the scope of each policy:
-   - **Start with an Account policy**, scoped to the account that will own
-     the site, with **Workers Scripts: Edit** (upload versions, deploy and
-     roll back) and **Account Settings: Read**;
-   - **Start with a User policy**, with **Memberships: Read** (lets
-     `wrangler whoami` list the accounts the token can see, which the
-     deploy uses to verify the account).
-   - No zone or DNS permissions. Domains are attached in the dashboard by
-     hand (section 3), never by the release script.
+2. **In Cloudflare, under Policies**, choose the **Edit Cloudflare Workers**
+   template (Cloudflare's own choice for deploying Workers from GitHub
+   Actions). Per Cloudflare's
+   [template reference](https://developers.cloudflare.com/fundamentals/api/reference/template/)
+   it grants: Workers Scripts Write, Workers KV Storage Write, Workers R2
+   Storage Write, Workers Tail Read and Account Settings Read (account);
+   Workers Routes Write (zone); User Details Read and User Memberships Read
+   (user). The deploy needs Workers Scripts, Account Settings and
+   Memberships; the rest is broader than necessary but limited to Workers
+   products. Where the form lets you choose resources, choose **your
+   account** only (not all accounts), and only the `tylerbaum.dev` zone
+   (not all zones). Cloudflare's documentation does not describe the
+   policy editor's controls in detail, so trimming the unused permissions
+   is optional; the template is what Cloudflare documents.
 
-   *Untested on Cloudflare:* this exact permission set has not been
-   exercised. If a command reports a missing permission, add only the one
-   it names.
+   *Untested on Cloudflare:* if a command reports a missing permission,
+   add only the one it names.
 3. **In Cloudflare:** under **Token expiration**, choose a period you are
    willing to rotate by. Leave **Client IP address filtering** unset:
    GitHub-hosted runners have no fixed addresses. **Continue to summary**
