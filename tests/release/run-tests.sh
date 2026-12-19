@@ -34,33 +34,48 @@ sandbox() {
   N=$((N + 1))
   BOX="$WORK/box$N"
   mkdir -p "$BOX/scripts" "$BOX/release" "$BOX/tools/release"
-  cp "$REPO/scripts/release.sh" "$BOX/scripts/"
+  cp "$REPO/scripts/release.sh" "$REPO/scripts/ci-deploy.sh" "$BOX/scripts/"
   cp "$REPO/wrangler.toml" "$BOX/"
   cp "$REPO/release/_headers" "$BOX/release/"
   cp "$REPO/tools/release/package.py" "$BOX/tools/release/"
   LOG="$BOX/calls.log"
   OUT="$BOX/out.txt"
+  STATE="$BOX/git-state"
+  SUMMARY="$BOX/step-summary.md"
+  mkdir -p "$STATE"
   : >"$LOG"
 }
 N=0
 
 # run NAME=VALUE... -- ARGS...: run release.sh in the sandbox; sets RC.
+# ci NAME=VALUE... -- ARGS...: the same for scripts/ci-deploy.sh, with the
+# GitHub Actions context of a push to main at $SHA (a detached checkout of
+# that commit, as actions/checkout leaves it).
 # Assignments are exported inside a subshell, so they never leak between
 # tests and values may contain spaces.
-run() {
+run() { invoke scripts/release.sh "$@"; }
+ci() {
+  invoke scripts/ci-deploy.sh GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main GITHUB_SHA="$SHA" \
+    GITHUB_STEP_SUMMARY="$SUMMARY" FAKE_BRANCH= FAKE_ORIGIN_MAIN= "$@"
+}
+invoke() {
   RC=0
+  script=$1
+  shift
   (
     cd "$BOX" || exit 99
-    export PATH="$FAKE_BIN:$PATH" FAKE_BIN="$FAKE_BIN" FAKE_LOG="$LOG" FAKE_FIXTURE="$FIXTURE"
-    # Default: a clean checkout of main at $SHA, in step with origin/main.
-    export FAKE_HEAD="$SHA" FAKE_KNOWN="$SHA $OTHER" FAKE_BRANCH=main FAKE_ORIGIN_MAIN="$SHA"
+    export PATH="$FAKE_BIN:$PATH" FAKE_BIN="$FAKE_BIN" FAKE_LOG="$LOG" FAKE_FIXTURE="$FIXTURE" FAKE_STATE="$STATE"
+    # Default: a clean checkout of main at $SHA, in step with origin/main
+    # and with the remote.
+    export FAKE_HEAD="$SHA" FAKE_KNOWN="$SHA $OTHER" FAKE_BRANCH=main FAKE_ORIGIN_MAIN="$SHA" FAKE_REMOTE_MAIN="$SHA"
     export CLOUDFLARE_API_TOKEN="" CLOUDFLARE_ACCOUNT_ID="" RELEASE_NONINTERACTIVE_CONFIRM=""
+    unset GITHUB_EVENT_NAME GITHUB_REF GITHUB_SHA GITHUB_STEP_SUMMARY RELEASE_SMOKE_URL
     while [ "$1" != "--" ]; do
       export "$1"
       shift
     done
     shift
-    sh scripts/release.sh "$@" </dev/null >"$OUT" 2>&1
+    sh "$script" "$@" </dev/null >"$OUT" 2>&1
   ) || RC=$?
 }
 
@@ -339,6 +354,150 @@ CASE="a confirmed rollback calls Wrangler once and smoke-tests"
 sandbox; run $CREDS RELEASE_NONINTERACTIVE_CONFIRM=rollback-tylerbaum-22222222-2222-4222-8222-222222222222 -- rollback 22222222-2222-4222-8222-222222222222 --confirm
 expect_rc 0 && expect_call "wrangler-deploy: wrangler rollback 22222222-2222-4222-8222-222222222222" &&
   expect_out "is live again" && ok
+
+# ---- remote freshness (release.sh deploy --verify-remote) -------------------------
+CASE="deploy rejects an unknown option before any work"
+sandbox; run $CREDS $CONFIRM -- deploy --confirm "$SHA" --force
+expect_rc 2 && expect_out "unknown deploy option" && expect_no_call "docker" && ok
+
+CASE="--verify-remote: a current commit is checked against the remote just before publishing"
+sandbox; run $CREDS $CONFIRM -- deploy --confirm "$SHA" --verify-remote
+if expect_rc 0 && expect_out "Remote main is still at $SHA" && expect_call "git ls-remote --exit-code origin refs/heads/main"; then
+  # the remote is read after the confirmation and before the upload
+  check=$(grep -n "^git ls-remote" "$LOG" | tail -n 1 | cut -d: -f1)
+  deploy=$(grep -n "wrangler-deploy: wrangler deploy --" "$LOG" | head -n 1 | cut -d: -f1)
+  if [ "$check" -lt "$deploy" ]; then ok; else bad "remote check (line $check) after deploy (line $deploy)"; fi
+fi
+
+CASE="--verify-remote: a superseded commit publishes nothing and exits 3"
+sandbox; run $CREDS $CONFIRM FAKE_REMOTE_MAIN=$OTHER -- deploy --confirm "$SHA" --verify-remote
+expect_rc 3 && expect_out "superseded" && expect_no_call "wrangler-deploy: wrangler deploy --" &&
+  { [ ! -s "$BOX/.release/evidence/deployments.log" ] || { bad "a deployment was recorded"; false; }; } && ok
+
+CASE="--verify-remote: an unreadable remote fails closed"
+sandbox; run $CREDS $CONFIRM FAKE_REMOTE_FAIL=1 -- deploy --confirm "$SHA" --verify-remote
+expect_rc 2 && expect_out "could not read main from the remote" && expect_no_call "wrangler-deploy: wrangler deploy --" && ok
+
+# ---- provider failures ---------------------------------------------------------------
+CASE="a failed wrangler deploy fails the release, records nothing and skips the smoke tests"
+sandbox; run $CREDS $CONFIRM FAKE_DEPLOY_FAIL=1 -- deploy --confirm "$SHA"
+if expect_fail && expect_out "failed" && expect_no_call "smoke.py"; then
+  if grep -q "commit=$SHA" "$BOX/.release/evidence/deployments.log" 2>/dev/null; then bad "deployment recorded"; else ok; fi
+fi
+
+# ---- CI entry point (scripts/ci-deploy.sh) --------------------------------------------
+CASE="ci: a pull request event never deploys and does no work"
+sandbox; ci $CREDS GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/7/merge -- "$SHA"
+expect_rc 2 && expect_out "only a push to main deploys" && expect_no_call "docker" && expect_no_call "wrangler" && ok
+
+CASE="ci: a push to a feature branch never deploys"
+sandbox; ci $CREDS GITHUB_REF=refs/heads/feature/x -- "$SHA"
+expect_rc 2 && expect_out "only a push to main deploys" && expect_no_call "docker" && ok
+
+CASE="ci: a manually dispatched run never deploys"
+sandbox; ci $CREDS GITHUB_EVENT_NAME=workflow_dispatch -- "$SHA"
+expect_rc 2 && expect_no_call "docker" && ok
+
+CASE="ci: a SHA other than the triggering commit is refused"
+sandbox; ci $CREDS -- "$OTHER"
+expect_rc 2 && expect_out "is not the commit that triggered this run" && expect_no_call "docker" && ok
+
+CASE="ci: a checkout at another revision is refused"
+sandbox; ci $CREDS FAKE_HEAD=$OTHER -- "$SHA"
+expect_rc 2 && expect_out "the checkout is at $OTHER" && expect_no_call "docker" && ok
+
+CASE="ci: an abbreviated SHA is refused"
+sandbox; ci $CREDS -- 0123456
+expect_rc 2 && expect_no_call "docker" && ok
+
+CASE="ci: a passing push to main deploys once from an attached main at exactly that commit"
+sandbox; ci $CREDS -- "$SHA"
+if expect_rc 0 && expect_call "git checkout -q -B main $SHA" && expect_call "git update-ref refs/remotes/origin/main $SHA" &&
+  expect_out "is live and passed the smoke tests"; then
+  n=$(grep -c "wrangler-deploy: wrangler deploy --" "$LOG")
+  if [ "$n" -eq 1 ] && grep -q "Worker version | \`11111111-1111-4111-8111-111111111111\`" "$SUMMARY" &&
+    grep -q "Previous version (rollback target) | \`22222222-2222-4222-8222-222222222222\`" "$SUMMARY" &&
+    grep -q "Commit | \`$SHA\`" "$SUMMARY"; then ok; else bad "deploys: $n; summary: $(cat "$SUMMARY")"; fi
+fi
+
+CASE="ci: the deploy record keeps the rollback target"
+case $(cat "$BOX/.release/evidence/deployments.log" 2>/dev/null) in
+  *"commit=$SHA"*"previous=22222222-2222-4222-8222-222222222222"*) ok ;;
+  *) bad "deployments.log: $(cat "$BOX/.release/evidence/deployments.log" 2>/dev/null)" ;;
+esac
+
+CASE="ci: credentials never appear in output, summary, evidence or calls"
+if grep -rq "test-token-not-real" "$OUT" "$SUMMARY" "$BOX/.release" "$LOG" 2>/dev/null; then bad "token found"; else ok; fi
+
+CASE="ci: a commit already superseded on main builds and publishes nothing, and succeeds"
+sandbox; ci $CREDS FAKE_REMOTE_MAIN=$OTHER -- "$SHA"
+expect_rc 0 && expect_out "Superseded" && expect_no_call "docker" && expect_no_call "git checkout" &&
+  grep -q "superseded" "$SUMMARY" && ok
+
+CASE="ci: a commit superseded while it was being packaged publishes nothing"
+sandbox; ci $CREDS FAKE_REMOTE_MAIN_LATE=$OTHER -- "$SHA"
+expect_rc 0 && expect_out "Superseded" && expect_call "site-build" && expect_no_call "wrangler-deploy: wrangler deploy --" && ok
+
+CASE="ci: queued runs: the older one, superseded, never overwrites the newer release"
+# The newer commit's run deployed first; the older run then starts while
+# the remote names the newer commit.
+sandbox; ci $CREDS FAKE_HEAD=$OTHER GITHUB_SHA=$OTHER FAKE_REMOTE_MAIN=$OTHER "RELEASE_NONINTERACTIVE_CONFIRM=" -- "$OTHER"
+newer_rc=$RC
+sandbox; ci $CREDS FAKE_REMOTE_MAIN=$OTHER -- "$SHA"
+if [ "$newer_rc" -eq 0 ] && expect_rc 0 && expect_no_call "wrangler-deploy: wrangler deploy --"; then ok; else [ "$newer_rc" -eq 0 ] || bad "newer run exit $newer_rc"; fi
+
+CASE="ci: an unreadable remote fails closed before any work"
+sandbox; ci $CREDS FAKE_REMOTE_FAIL=1 -- "$SHA"
+expect_rc 2 && expect_out "could not read main from the remote" && expect_no_call "docker" && ok
+
+CASE="ci: missing production secrets fail the job without deploying"
+sandbox; ci -- "$SHA"
+expect_rc 2 && expect_out "CLOUDFLARE_API_TOKEN is not set" && expect_no_call "wrangler-deploy" &&
+  grep -q "deployment failed" "$SUMMARY" && ok
+
+CASE="ci: a token for the wrong Cloudflare account fails without deploying"
+sandbox; ci CLOUDFLARE_API_TOKEN=test-token-not-real CLOUDFLARE_ACCOUNT_ID=$ACCOUNT FAKE_WHOAMI_ACCOUNT=ffffffffffffffffffffffffffffffff -- "$SHA"
+expect_rc 2 && expect_out "cannot see account" && expect_no_call "wrangler-deploy: wrangler deploy --" && ok
+
+CASE="ci: failing Haskell tests prevent deployment"
+sandbox; ci $CREDS FAKE_TEST_FAIL=1 -- "$SHA"
+expect_fail && expect_out "test failed" && expect_no_call "wrangler-deploy" && ok
+
+CASE="ci: invalid content or a broken link prevents deployment"
+sandbox; ci $CREDS FAKE_CHECK_FAIL=1 -- "$SHA"
+expect_fail && expect_out "site-check failed" && expect_no_call "wrangler-deploy" && ok
+
+CASE="ci: an unexpected file in the build prevents deployment"
+sandbox
+mkdir -p "$WORK/fx5" && cp -R "$FIXTURE/dist" "$WORK/fx5/dist" && cp "$FIXTURE/manifest.txt" "$WORK/fx5/"
+printf 'secret\n' >"$WORK/fx5/dist/notes.txt"
+ci $CREDS FAKE_FIXTURE="$WORK/fx5" -- "$SHA"
+expect_fail && expect_out "unexpected notes.txt" && expect_no_call "wrangler-deploy" && ok
+
+CASE="ci: a file missing from the build prevents deployment"
+sandbox
+mkdir -p "$WORK/fx6" && cp -R "$FIXTURE/dist" "$WORK/fx6/dist" && cp "$FIXTURE/manifest.txt" "$WORK/fx6/"
+rm "$WORK/fx6/dist/404.html"
+ci $CREDS FAKE_FIXTURE="$WORK/fx6" -- "$SHA"
+expect_fail && expect_no_call "wrangler-deploy" && ok
+
+CASE="ci: an untracked file in the checkout prevents deployment"
+sandbox; ci $CREDS "FAKE_UNTRACKED=?? stray.txt" -- "$SHA"
+expect_rc 2 && expect_out "untracked files" && expect_no_call "wrangler" && ok
+
+CASE="ci: a failed wrangler deploy fails the job and reports nothing as deployed"
+sandbox; ci $CREDS FAKE_DEPLOY_FAIL=1 -- "$SHA"
+expect_fail && grep -q "deployment failed" "$SUMMARY" && expect_no_call "smoke.py" && ok
+
+CASE="ci: a post-deployment smoke failure fails the job and names the rollback target"
+sandbox; ci $CREDS FAKE_SMOKE_FAIL=1 -- "$SHA"
+expect_rc 1 && expect_out "rollback 22222222-2222-4222-8222-222222222222 --confirm" &&
+  grep -q "smoke tests FAILED" "$SUMMARY" && grep -q "22222222-2222-4222-8222-222222222222" "$SUMMARY" &&
+  expect_no_call "wrangler rollback" && ok
+
+CASE="ci: the smoke target can be the workers.dev address before the domain is attached"
+sandbox; ci $CREDS RELEASE_SMOKE_URL=https://tylerbaum.example.workers.dev -- "$SHA"
+expect_rc 0 && expect_call "smoke.py --url https://tylerbaum.example.workers.dev" && ok
 
 echo
 echo "$PASSED passed, $FAILED failed"

@@ -34,9 +34,14 @@ Non-publishing commands
                         read-only)
 
 Publishing commands (need CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)
-  deploy --confirm SHA  revalidate, repackage and publish commit SHA (the full
+  deploy --confirm SHA [--verify-remote]
+                        revalidate, repackage and publish commit SHA (the full
                         40-character HEAD of a clean main checkout), record the
-                        Cloudflare version, then smoke-test production
+                        Cloudflare version, then smoke-test production.
+                        --verify-remote reads main from the remote itself just
+                        before publishing; if another commit has superseded SHA
+                        it publishes nothing and exits 3 (used by CI, see
+                        scripts/ci-deploy.sh)
   rollback VERSION_ID --confirm
                         make an earlier Worker version live again, then smoke-test
 
@@ -58,6 +63,9 @@ refuse() {
   printf 'release: refused: %s\n' "$*" >&2
   exit 2
 }
+# Exit status of a deploy that stopped because a newer commit is on the
+# remote release branch: not a failure, and nothing was published.
+SUPERSEDED=3
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
@@ -300,10 +308,39 @@ run_smoke() {
 
 # ---- deploy ----------------------------------------------------------------
 
+# --verify-remote: the release branch's tip as the remote reports it now
+# (one `git ls-remote`, no fetch). Run immediately before publishing, so a
+# deployment that waited behind another (CI serialises them) cannot replace
+# a newer release: if the remote has moved on, publish nothing and exit
+# SUPERSEDED; the newer commit's own deployment publishes it. Fails closed
+# if the remote cannot be read.
+check_remote_tip() {
+  want=$1
+  listing=$(git ls-remote --exit-code origin "refs/heads/$RELEASE_BRANCH" 2>/dev/null) ||
+    refuse "could not read $RELEASE_BRANCH from the remote (git ls-remote origin); nothing was published"
+  tip=$(printf '%s\n' "$listing" | awk -v ref="refs/heads/$RELEASE_BRANCH" '$2 == ref { print $1 }')
+  printf '%s' "$tip" | grep -Eq '^[0-9a-f]{40}$' ||
+    refuse "the remote reported no commit for $RELEASE_BRANCH; nothing was published"
+  if [ "$tip" != "$want" ]; then
+    printf 'release: superseded: remote %s is now at %s, not %s. Nothing was published; the newer commit is deployed by its own run.\n' \
+      "$RELEASE_BRANCH" "$tip" "$want" >&2
+    exit "$SUPERSEDED"
+  fi
+  say "Remote $RELEASE_BRANCH is still at $want."
+}
+
 cmd_deploy() {
-  [ $# -eq 2 ] && [ "$1" = "--confirm" ] ||
+  [ $# -ge 2 ] && [ "$1" = "--confirm" ] ||
     refuse "deploy publishes to production and needs: deploy --confirm <full commit SHA>"
   sha=$2
+  shift 2
+  verify_remote=false
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --verify-remote) verify_remote=true; shift ;;
+      *) refuse "unknown deploy option: $1" ;;
+    esac
+  done
   printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$' ||
     refuse "\"$sha\" is not a full 40-character commit SHA"
 
@@ -352,6 +389,11 @@ cmd_deploy() {
   short=$(printf '%s' "$sha" | cut -c 1-12)
   confirm_phrase "deploy-$WORKER_NAME-$short" \
     "About to publish commit $sha (package $digest) to the Worker \"$WORKER_NAME\"."
+
+  if [ "$verify_remote" = true ]; then
+    step "Remote freshness"
+    check_remote_tip "$sha"
+  fi
 
   step "Deploy"
   stamp=$(date -u +%Y%m%dT%H%M%SZ)

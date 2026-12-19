@@ -1,10 +1,17 @@
 #!/bin/sh
 # Fake Git for the release guardrail tests: answers only the queries
-# scripts/release.sh makes, from FAKE_* variables.
+# scripts/release.sh and scripts/ci-deploy.sh make, from FAKE_* variables.
+#
+# `checkout -B` and `update-ref` record their effect in $FAKE_STATE (one
+# directory per sandbox), so later queries see the prepared checkout.
+# `ls-remote` reports FAKE_REMOTE_MAIN, or FAKE_REMOTE_MAIN_LATE from its
+# second call on (a commit pushed while the first run was packaging);
+# FAKE_REMOTE_FAIL makes it fail like an unreachable remote.
 set -eu
 printf 'git %s\n' "$*" >>"$FAKE_LOG"
+state() { [ -n "${FAKE_STATE:-}" ] && [ -f "$FAKE_STATE/$1" ] && cat "$FAKE_STATE/$1"; }
 case "$*" in
-  "rev-parse --verify HEAD") echo "$FAKE_HEAD" ;;
+  "rev-parse --verify HEAD") state head || echo "$FAKE_HEAD" ;;
   "status --porcelain --untracked-files=no") [ -z "${FAKE_DIRTY:-}" ] || printf '%s\n' "$FAKE_DIRTY" ;;
   "status --porcelain")
     [ -z "${FAKE_DIRTY:-}" ] || printf '%s\n' "$FAKE_DIRTY"
@@ -17,12 +24,29 @@ case "$*" in
     ;;
   "symbolic-ref --quiet --short HEAD")
     # Empty FAKE_BRANCH means a detached HEAD.
+    if branch=$(state branch); then echo "$branch"; exit 0; fi
     [ -n "${FAKE_BRANCH:-}" ] || exit 1
     echo "$FAKE_BRANCH"
     ;;
   "rev-parse --verify --quiet refs/remotes/origin/main")
+    if ref=$(state origin-main); then echo "$ref"; exit 0; fi
     [ -n "${FAKE_ORIGIN_MAIN:-}" ] || exit 1
     echo "$FAKE_ORIGIN_MAIN"
     ;;
+  "ls-remote --exit-code origin refs/heads/main")
+    [ -z "${FAKE_REMOTE_FAIL:-}" ] || { echo "fatal: unable to access the remote" >&2; exit 128; }
+    calls=$(grep -c '^git ls-remote' "$FAKE_LOG" || true)
+    if [ "$calls" -gt 1 ] && [ -n "${FAKE_REMOTE_MAIN_LATE:-}" ]; then
+      printf '%s\trefs/heads/main\n' "$FAKE_REMOTE_MAIN_LATE"
+    else
+      printf '%s\trefs/heads/main\n' "$FAKE_REMOTE_MAIN"
+    fi
+    ;;
+  "checkout -q -B main "*)
+    case " ${FAKE_KNOWN:-} " in *" $5 "*) ;; *) echo "fatal: bad commit $5" >&2; exit 128 ;; esac
+    printf 'main\n' >"$FAKE_STATE/branch"
+    printf '%s\n' "$5" >"$FAKE_STATE/head"
+    ;;
+  "update-ref refs/remotes/origin/main "*) printf '%s\n' "$3" >"$FAKE_STATE/origin-main" ;;
   *) echo "fake git: unexpected $*" >&2; exit 1 ;;
 esac
