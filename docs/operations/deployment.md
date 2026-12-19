@@ -103,10 +103,14 @@ Step 4 is **in your own shell**, and only for a manual release from your
 machine; for automatic deployments the token goes into GitHub instead
 (section 13, step 4).
 
-1. **In Cloudflare** (dash.cloudflare.com): the profile icon at the top
-   right → **My Profile** → **API Tokens** → **Create Token** → **Custom
-   token** → **Get started**. (This is Cloudflare's user profile, not
-   GitHub's, and not the account-level "Account API Tokens" page.)
+1. **In Cloudflare**, logged in, open
+   <https://dash.cloudflare.com/profile/api-tokens> (your user's API
+   tokens; Cloudflare's docs call it "My Profile → API Tokens", but menu
+   labels vary between dashboard versions) → **Create Token** → **Custom
+   token** → **Get started**. Do not use **Manage Account → Account API
+   Tokens**: account-owned tokens lack the **User → Memberships** permission
+   the deploy's account check (`wrangler whoami`) relies on, and are untested
+   here.
 2. **In Cloudflare**, give it the narrowest permissions that work. As a
    starting point:
    - **Account → Workers Scripts → Edit**: upload versions, deploy and
