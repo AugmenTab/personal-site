@@ -241,10 +241,38 @@ sandbox; sed -i 's/^name = "tylerbaum"$/name = "someone-else"/' "$BOX/wrangler.t
 run -- dry-run
 expect_fail && expect_out "does not name the Worker" && expect_no_call "wrangler" && ok
 
-CASE="an account_id, route or domain committed in wrangler.toml is rejected"
-sandbox; printf 'routes = ["tylerbaum.dev/*"]\n' >>"$BOX/wrangler.toml"
+# Contract change (option B, owner decision 2026-12-19): the site is
+# published only at the custom domain tylerbaum.dev, declared in
+# wrangler.toml, with workers.dev and preview URLs off. Any other route, an
+# account ID or a Worker script is still refused.
+CASE="an account_id committed in wrangler.toml is rejected"
+sandbox; printf 'account_id = "0123456789abcdef0123456789abcdef"\n' >>"$BOX/wrangler.toml"
 run $CREDS $CONFIRM -- deploy --confirm "$SHA"
 expect_fail && expect_out "must not set account_id" && expect_no_call "wrangler-deploy" && ok
+
+CASE="a route other than the tylerbaum.dev custom domain is rejected"
+sandbox; sed -i 's|^  { pattern = "tylerbaum.dev", custom_domain = true },$|  { pattern = "evil.example/*", zone_name = "evil.example" },|' "$BOX/wrangler.toml"
+run $CREDS $CONFIRM -- deploy --confirm "$SHA"
+expect_fail && expect_out "routes must be exactly the custom domain tylerbaum.dev" && expect_no_call "wrangler-deploy" && ok
+
+CASE="a second route beside tylerbaum.dev is rejected"
+sandbox; sed -i 's|^  { pattern = "tylerbaum.dev", custom_domain = true },$|&\n  { pattern = "www.tylerbaum.dev", custom_domain = true },|' "$BOX/wrangler.toml"
+run $CREDS $CONFIRM -- deploy --confirm "$SHA"
+expect_fail && expect_out "routes must be exactly the custom domain tylerbaum.dev" && expect_no_call "wrangler-deploy" && ok
+
+CASE="workers.dev cannot be re-enabled"
+sandbox; sed -i 's/^workers_dev = false$/workers_dev = true/' "$BOX/wrangler.toml"
+run $CREDS $CONFIRM -- deploy --confirm "$SHA"
+expect_fail && expect_out "must set workers_dev = false" && expect_no_call "wrangler-deploy" && ok
+
+CASE="preview URLs cannot be re-enabled"
+sandbox; sed -i 's/^preview_urls = false$/preview_urls = true/' "$BOX/wrangler.toml"
+run $CREDS $CONFIRM -- deploy --confirm "$SHA"
+expect_fail && expect_out "must set preview_urls = false" && expect_no_call "wrangler-deploy" && ok
+
+CASE="the post-deployment smoke test waits for the domain to answer"
+sandbox; run $CREDS $CONFIRM -- deploy --confirm "$SHA"
+expect_rc 0 && expect_call "smoke.py --url https://tylerbaum.dev" && expect_call "--wait 600" && ok
 
 # ---- deploy guards --------------------------------------------------------------
 CASE="a dirty tracked tree prevents a production release"
@@ -495,9 +523,9 @@ expect_rc 1 && expect_out "rollback 22222222-2222-4222-8222-222222222222 --confi
   grep -q "smoke tests FAILED" "$SUMMARY" && grep -q "22222222-2222-4222-8222-222222222222" "$SUMMARY" &&
   expect_no_call "wrangler rollback" && ok
 
-CASE="ci: the smoke target can be the workers.dev address before the domain is attached"
-sandbox; ci $CREDS RELEASE_SMOKE_URL=https://tylerbaum.example.workers.dev -- "$SHA"
-expect_rc 0 && expect_call "smoke.py --url https://tylerbaum.example.workers.dev" && ok
+CASE="ci: RELEASE_SMOKE_URL overrides the smoke target"
+sandbox; ci $CREDS RELEASE_SMOKE_URL=https://staging.example.test -- "$SHA"
+expect_rc 0 && expect_call "smoke.py --url https://staging.example.test" && ok
 
 echo
 echo "$PASSED passed, $FAILED failed"

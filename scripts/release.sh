@@ -104,8 +104,9 @@ untracked_files() { git status --porcelain | grep '^??' || true; }
 git_snapshot() { git status --porcelain; }
 
 # The Cloudflare configuration must name this Worker, serve the packaged
-# directory, and carry no account, routes or domains (those are owner
-# actions in the dashboard, never side effects of a deploy).
+# directory, publish only at the production domain (no workers.dev or
+# preview URLs), and carry no account ID or Worker script.
+CUSTOM_DOMAIN_ROUTE='  { pattern = "tylerbaum.dev", custom_domain = true },'
 check_config() {
   [ -f wrangler.toml ] || die "wrangler.toml is missing"
   grep -Eq "^name = \"$WORKER_NAME\"$" wrangler.toml ||
@@ -114,9 +115,16 @@ check_config() {
     die "wrangler.toml [assets] directory must be \"./.release/public\""
   grep -Eq '^not_found_handling = "404-page"$' wrangler.toml ||
     die "wrangler.toml must use not_found_handling = \"404-page\""
-  if grep -Eq '^[[:space:]]*(account_id|routes|route|custom_domain|workers_dev|main)[[:space:]]*=' wrangler.toml; then
-    die "wrangler.toml must not set account_id, routes, custom domains, workers_dev or main (see the deployment guide)"
+  grep -Eq '^workers_dev = false$' wrangler.toml ||
+    die "wrangler.toml must set workers_dev = false (the site is published only at tylerbaum.dev)"
+  grep -Eq '^preview_urls = false$' wrangler.toml ||
+    die "wrangler.toml must set preview_urls = false"
+  if grep -Eq '^[[:space:]]*(account_id|route|main|zone_id|zone_name)[[:space:]]*=' wrangler.toml; then
+    die "wrangler.toml must not set account_id, route, zone_id, zone_name or main (see the deployment guide)"
   fi
+  # Exactly one route: the custom domain tylerbaum.dev.
+  [ "$(grep -c 'pattern' wrangler.toml)" = 1 ] && grep -qxF -- "$CUSTOM_DOMAIN_ROUTE" wrangler.toml ||
+    die "wrangler.toml routes must be exactly the custom domain tylerbaum.dev"
 }
 
 require_credentials() {
@@ -407,7 +415,9 @@ cmd_deploy() {
 
   step "Post-deployment smoke tests"
   target=${RELEASE_SMOKE_URL:-$CANONICAL_ORIGIN}
-  if ! run_smoke "$target" "smoke-$stamp"; then
+  # Up to 10 minutes for the site to answer: the first deploy creates the
+  # custom domain, and its certificate can take a few minutes to issue.
+  if ! run_smoke "$target" "smoke-$stamp" --wait 600; then
     printf '\n' >&2
     printf 'release: POST-DEPLOYMENT SMOKE TESTS FAILED against %s\n' "$target" >&2
     printf 'The new version (%s) is live. To restore the previous version:\n' "${version:-unknown}" >&2

@@ -126,7 +126,7 @@ jobs:
     # this job only.
     environment:
       name: production
-      url: ${{ vars.RELEASE_SMOKE_URL || 'https://tylerbaum.dev' }}
+      url: https://tylerbaum.dev
     # One production deployment at a time. A started deployment is never
     # cancelled; a queued one that a newer push replaces never runs, and every
     # run re-checks main on the remote immediately before publishing.
@@ -182,9 +182,6 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # Optional environment variable: the workers.dev address until the
-          # custom domain is attached; empty means https://tylerbaum.dev.
-          RELEASE_SMOKE_URL: ${{ vars.RELEASE_SMOKE_URL }}
         run: sh scripts/ci-deploy.sh "$GITHUB_SHA"
 
       - name: Deployment record

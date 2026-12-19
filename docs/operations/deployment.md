@@ -165,32 +165,30 @@ The deploy refuses if `wrangler whoami` with the token does not list
 
 ## 3. Account and domain setup
 
-These are owner actions. The release script never performs them.
+The site is published **only at `https://tylerbaum.dev`**. `wrangler.toml`
+declares it as the Worker's **Custom Domain** and sets `workers_dev = false`
+and `preview_urls = false`, so Cloudflare serves no `*.workers.dev` address
+and no preview URLs. `scripts/release.sh` refuses any other route, and
+refuses to run if either setting is turned back on. (Owner decision,
+2026-12-19; the keys were checked against the pinned Wrangler 4.156.2's
+configuration schema.)
 
-1. **The Worker.** The first `deploy` (normally the first automatic
-   deployment after the owner merges) creates the `tylerbaum` Worker in the
-   account. No dashboard step is needed beforehand. Do **not** connect the
-   repository to Cloudflare's own Git integration (Workers Builds): GitHub
-   Actions is the only deployment pipeline.
-2. **workers.dev.** By default, Cloudflare also serves a deployed Worker at
-   `https://tylerbaum.<your-subdomain>.workers.dev`.
-   - That address is useful for the first deploy: smoke-test it before
-     attaching the real domain (section 7).
-   - Pages declare `https://tylerbaum.dev` as canonical, so the
-     workers.dev copy does not compete in search.
-   - To turn it off later: Worker → **Settings → Domains & Routes**, then
-     disable workers.dev. Do not add `workers_dev` to `wrangler.toml`; the
-     release script rejects that file if it changes routing.
-3. **The custom domain `tylerbaum.dev`.** This needs `tylerbaum.dev` to be
-   a zone in the same Cloudflare account.
-   1. Go to Worker `tylerbaum` → **Settings → Domains & Routes → Add →
-      Custom Domain** and enter `tylerbaum.dev`.
-   2. Cloudflare then creates the DNS record and certificate for the apex.
-      - It refuses if a conflicting A, AAAA or CNAME record already exists
-        on the apex. Review that record before removing it.
-      - According to Cloudflare's documentation, attaching a Worker custom
-        domain does not touch MX and TXT records (mail, verification).
-        Check them before and after, and do not delete them.
+1. **The zone (owner, before the first deploy).** `tylerbaum.dev` must be
+   an **active zone in the same Cloudflare account** as the token. A custom
+   domain cannot be created on a zone you do not own, or on a hostname that
+   already has a CNAME record
+   ([docs](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)).
+   Review any existing A, AAAA or CNAME record on the apex before the first
+   deploy; do not delete MX or TXT records (mail, verification).
+2. **The Worker and the domain (the first deploy).** The first deployment
+   creates the `tylerbaum` Worker and its Custom Domain, which creates the
+   apex DNS record and certificate. The post-deployment smoke tests wait up
+   to 10 minutes for the site to answer while the certificate is issued.
+   Do **not** connect the repository to Cloudflare's own Git integration
+   (Workers Builds): GitHub Actions is the only deployment pipeline.
+3. **Token scope.** Creating the Custom Domain needs zone access to
+   `tylerbaum.dev` (the token template's **Workers Routes** permission,
+   section 2). *Untested on Cloudflare.*
 4. **`www`.** Optional, and later. To send `www.tylerbaum.dev` to the apex,
    add a **Redirect Rule** (or a second custom domain plus a rule) in the
    dashboard.
@@ -403,8 +401,8 @@ first failure:
    package digest.
 7. **Smoke tests.** It tests `https://tylerbaum.dev`, or
    `RELEASE_SMOKE_URL` if that is set.
-   - For a first deploy before the custom domain is attached, set
-     `RELEASE_SMOKE_URL=https://tylerbaum.<subdomain>.workers.dev`.
+   - The tests first wait up to 10 minutes for the site to answer (the
+     first deploy's certificate).
    - On failure it prints the exact rollback command and exits 1.
 
 *Untested on Cloudflare:* steps 3, 5 and 7 against a real account. Their
@@ -416,8 +414,7 @@ control flow is covered by the guardrail tests with a fake Wrangler.
 scripts/release.sh smoke --url https://tylerbaum.dev/      # add --no-browser to skip Playwright
 ```
 
-This works against any URL: the local emulation, workers.dev, or
-production. If a package exists locally, the test also checks that every
+This works against any URL: the local emulation or production. If a package exists locally, the test also checks that every
 packaged file is served and that the headers match `release/_headers`
 exactly.
 
@@ -529,8 +526,8 @@ prints the command.
 fake Wrangler (guardrail tests). The command syntax was checked against
 the pinned Wrangler's `rollback --help`. No disposable test Worker or
 account was available, so **rollback has not been tested on Cloudflare**.
-Before relying on it, test it on a throwaway Worker or a first workers.dev
-deploy: deploy, deploy again, roll back, then smoke-test.
+Before relying on it, test it once after the first deployments: deploy,
+deploy again, roll back, then smoke-test.
 
 ## 10. Recovery from partial failure
 
@@ -615,13 +612,11 @@ runs for `main` are never cancelled.
 Cloudflare's own Git integration (Workers Builds) must stay disconnected:
 GitHub Actions is the only pipeline.
 
-### First deployment: workers.dev, then tylerbaum.dev
+### First deployment
 
-Until the custom domain is attached, set the **environment variable**
-(not a secret) `RELEASE_SMOKE_URL` on the `production` environment to the
-Worker's workers.dev address, so the post-deployment smoke tests check the
-address that exists. Once the domain is attached and verified, delete the
-variable: the smoke tests then check `https://tylerbaum.dev`. See section 13.
+The first deployment publishes straight to `https://tylerbaum.dev`: it
+creates the Worker and its Custom Domain (section 3). There is no
+workers.dev stage.
 
 ### Artifacts and logs
 
@@ -706,8 +701,8 @@ or concurrency change.
     HTML for one release, or accepted as a momentary cosmetic glitch.
   - A rollback restores assets with the version, so asset URLs stay valid
     in both directions.
-- **workers.dev and preview URLs** remain reachable unless disabled in the
-  dashboard (section 3).
+- **No workers.dev or preview URLs:** disabled by `wrangler.toml`
+  (section 3).
 
 
 ## 13. Owner setup
@@ -715,15 +710,13 @@ or concurrency change.
 Only the owner does these steps; the implementation did none of them, and
 no credential has ever been in the repository.
 
-1. **Cloudflare account (in Cloudflare).** Sign in, or create one.
+1. **Cloudflare account and zone (in Cloudflare).** Sign in, or create one.
    - **Account ID:** **Workers & Pages** → **Account Details** → the copy
      button next to **Account ID**; or press `Ctrl/Cmd + K`, type
      `Copy account ID` and select the result
      ([docs](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)).
-   - **workers.dev subdomain:** shown on **Workers & Pages** as **Your
-     subdomain** (with **Change** next to it). The Worker will be at
-     `https://tylerbaum.<your-subdomain>.workers.dev`
-     ([docs](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)).
+   - **Zone:** `tylerbaum.dev` must be an active zone in this account
+     (section 3).
 2. **API token (in Cloudflare).** Follow section 2, steps 1–3; skip its
    step 4. Keep the token on screen and copy it straight into GitHub in
    step 4 below; do not store it anywhere else.
@@ -741,13 +734,9 @@ no credential has ever been in the repository.
    - **Environment secrets** → **Add environment secret** →
      `CLOUDFLARE_API_TOKEN` (the token) → **Add secret**; again for
      `CLOUDFLARE_ACCOUNT_ID` (the account ID).
-   - **Environment variables** → **Add environment variable** →
-     `RELEASE_SMOKE_URL` = `https://tylerbaum.<your-subdomain>.workers.dev`
-     → **Add variable**. Only for the first deployment (step 9).
    - Or, from your own terminal (it prompts for each value):
      `gh secret set CLOUDFLARE_API_TOKEN --env production`,
-     `gh secret set CLOUDFLARE_ACCOUNT_ID --env production`,
-     `gh variable set RELEASE_SMOKE_URL --env production --body https://…`.
+     `gh secret set CLOUDFLARE_ACCOUNT_ID --env production`.
 5. **Actions settings (in GitHub).** No change needed: the defaults allow
    GitHub's own actions, and the workflow sets its own read-only
    permissions.
@@ -767,20 +756,12 @@ no credential has ever been in the repository.
    Branches) offers the same rules.
 7. **Merge the implementation pull request.** The push to `main` runs
    verification, then the first deployment, which creates the `tylerbaum`
-   Worker. Watch it under Actions → site.
-8. **Verify workers.dev.** Open the workers.dev address: the homepage,
-   About, the résumé, the 404 page. The job summary lists the version.
-9. **Attach the domain (in Cloudflare)**
-   ([docs](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)):
-   **Workers & Pages** → **Overview** → `tylerbaum` → **Settings** →
-   **Domains & Routes** → **Add** → **Custom Domain** → `tylerbaum.dev` →
-   **Add Custom Domain**. `tylerbaum.dev` must be an active zone in your
-   Cloudflare account, with no existing CNAME record for that hostname.
-   Wait for the certificate, then check `https://tylerbaum.dev`.
-   Then delete the `RELEASE_SMOKE_URL` variable, so later deployments
-   smoke-test the real domain. Optionally disable workers.dev and preview
-   URLs (section 3) and verify `scripts/release.sh smoke --url
-   https://tylerbaum.dev/` from your machine.
+   Worker and the `tylerbaum.dev` Custom Domain. Watch it under Actions →
+   site.
+8. **Verify `https://tylerbaum.dev`:** the homepage, About, the résumé and
+   the 404 page. The job summary lists the version.
+9. **Optional:** `scripts/release.sh smoke --url https://tylerbaum.dev/`
+   from your machine.
 10. **Afterwards:** see section 14 for failures, section 9 for rollback.
 
 ## 14. Inspecting a failed deployment
