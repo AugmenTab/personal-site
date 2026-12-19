@@ -101,34 +101,38 @@ secrets of the GitHub `production` environment ([Owner setup](#13-owner-setup)).
 Steps 1–3 are done **in the Cloudflare dashboard** and create the token.
 Step 4 is **in your own shell**, and only for a manual release from your
 machine; for automatic deployments the token goes into GitHub instead
-(section 13, step 4).
+(section 13, step 4). Labels follow Cloudflare's
+[Create API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+guide as of 2026-12-18; the dashboard's wording changes from time to time.
 
-1. **In Cloudflare**, logged in, open
-   <https://dash.cloudflare.com/profile/api-tokens> (your user's API
-   tokens; Cloudflare's docs call it "My Profile → API Tokens", but menu
-   labels vary between dashboard versions) → **Create Token** → **Custom
-   token** → **Get started**. Do not use **Manage Account → Account API
-   Tokens**: account-owned tokens lack the **User → Memberships** permission
-   the deploy's account check (`wrangler whoami`) relies on, and are untested
-   here.
-2. **In Cloudflare**, give it the narrowest permissions that work. As a
-   starting point:
-   - **Account → Workers Scripts → Edit**: upload versions, deploy and
-     roll back.
-   - **Account → Account Settings → Read** and **User → Memberships →
-     Read**: lets `wrangler whoami` show the accounts the token can see,
-     which the deploy uses to verify the account.
-   - **Account resources:** only the account that will own the site.
+Use a **user API token** (it starts with `cfut_`), not an Account API token
+(`cfat_`): the deploy's account check (`wrangler whoami`) relies on the
+user-level **Memberships Read** permission, which Account API tokens do
+not offer.
+
+1. **In Cloudflare:** the profile icon at the top right → **Settings** →
+   **User settings** → **API credentials** → **API tokens** (direct link:
+   <https://dash.cloudflare.com/?to=/:account/settings/profile/api-tokens>)
+   → **Create token**. Give it a name, such as
+   `github-actions-tylerbaum-deploy`.
+2. **In Cloudflare, under Policies**, choose **Start from scratch**, then
+   add, choosing the scope of each policy:
+   - **Start with an Account policy**, scoped to the account that will own
+     the site, with **Workers Scripts: Edit** (upload versions, deploy and
+     roll back) and **Account Settings: Read**;
+   - **Start with a User policy**, with **Memberships: Read** (lets
+     `wrangler whoami` list the accounts the token can see, which the
+     deploy uses to verify the account).
    - No zone or DNS permissions. Domains are attached in the dashboard by
      hand (section 3), never by the release script.
 
    *Untested on Cloudflare:* this exact permission set has not been
    exercised. If a command reports a missing permission, add only the one
    it names.
-3. **In Cloudflare**, set an expiry date (TTL). Do not add IP filtering for
-   the CI token: GitHub-hosted runners have no fixed addresses. Then
-   **Continue to summary → Create Token**. Cloudflare shows the token only
-   once.
+3. **In Cloudflare:** under **Token expiration**, choose a period you are
+   willing to rotate by. Leave **Client IP address filtering** unset:
+   GitHub-hosted runners have no fixed addresses. **Continue to summary**
+   → **Create token**. Cloudflare shows the token only once.
 4. **Manual releases only, in your own shell:** export the token and
    account ID in the shell that runs the release:
 
@@ -708,41 +712,67 @@ or concurrency change.
 Only the owner does these steps; the implementation did none of them, and
 no credential has ever been in the repository.
 
-1. **Cloudflare account (in Cloudflare).** Sign in, or create one. Note
-   the **account ID** (dashboard → Workers & Pages → right-hand column),
-   and the account's **workers.dev subdomain** (chosen the first time you
-   open Workers & Pages).
-2. **API token (in Cloudflare).** Follow section 2, steps 1–3 (Workers
-   Scripts: Edit; Account Settings: Read; Memberships: Read; this account
-   only; no IP filtering, since GitHub's runners have no fixed addresses;
-   an expiry you are willing to rotate). Skip its step 4. Keep the token on
-   screen and copy it straight into GitHub in step 4 below; do not store it
-   anywhere else.
-3. **GitHub environment (in GitHub).** Repository → Settings → Environments → New
-   environment → `production`.
-   - Deployment branches and tags: **Selected branches and tags** → add
-     the rule `main`.
-   - Required reviewers: **none**. Wait timer: **none**. (Automatic
-     deployment is intended.)
-4. **Secrets (in GitHub)**, on the `production` environment (not repository secrets):
-   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
-   For the first deployment, also add the environment **variable**
-   `RELEASE_SMOKE_URL` = `https://tylerbaum.<your-subdomain>.workers.dev`
-   (Workers & Pages → your account's workers.dev subdomain).
-5. **Actions settings.** Settings → Actions → General: allow GitHub's own
-   actions (`actions/*`); "Workflow permissions": read repository contents.
-6. **Branch protection** for `main` (a ruleset or classic protection):
-   require a pull request; require the status check **"Verify (tests,
-   build, package, Cloudflare dry run, smoke)"**; block force pushes and
-   deletions. This decides who can deploy, since every push to `main`
-   publishes.
+1. **Cloudflare account (in Cloudflare).** Sign in, or create one.
+   - **Account ID:** **Workers & Pages** → **Account Details** → the copy
+     button next to **Account ID**; or press `Ctrl/Cmd + K`, type
+     `Copy account ID` and select the result
+     ([docs](https://developers.cloudflare.com/fundamentals/account/find-account-and-zone-ids/)).
+   - **workers.dev subdomain:** shown on **Workers & Pages** as **Your
+     subdomain** (with **Change** next to it). The Worker will be at
+     `https://tylerbaum.<your-subdomain>.workers.dev`
+     ([docs](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)).
+2. **API token (in Cloudflare).** Follow section 2, steps 1–3; skip its
+   step 4. Keep the token on screen and copy it straight into GitHub in
+   step 4 below; do not store it anywhere else.
+3. **GitHub environment (in GitHub)**
+   ([docs](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)):
+   repository → **Settings** → **Environments** → **New environment** →
+   name `production` → **Configure environment**.
+   - **Deployment branches and tags:** choose **Selected branches and
+     tags** → **Add deployment branch or tag rule** → Ref type **Branch**,
+     name pattern `main` → **Add rule**.
+   - Leave **Required reviewers** and **Wait timer** unselected: automatic
+     deployment is intended.
+4. **Secrets (in GitHub)**, on the `production` environment page, not the
+   repository's Settings → Secrets:
+   - **Environment secrets** → **Add environment secret** →
+     `CLOUDFLARE_API_TOKEN` (the token) → **Add secret**; again for
+     `CLOUDFLARE_ACCOUNT_ID` (the account ID).
+   - **Environment variables** → **Add environment variable** →
+     `RELEASE_SMOKE_URL` = `https://tylerbaum.<your-subdomain>.workers.dev`
+     → **Add variable**. Only for the first deployment (step 9).
+   - Or, from your own terminal (it prompts for each value):
+     `gh secret set CLOUDFLARE_API_TOKEN --env production`,
+     `gh secret set CLOUDFLARE_ACCOUNT_ID --env production`,
+     `gh variable set RELEASE_SMOKE_URL --env production --body https://…`.
+5. **Actions settings (in GitHub).** No change needed: the defaults allow
+   GitHub's own actions, and the workflow sets its own read-only
+   permissions.
+6. **Branch protection (in GitHub)** for `main`, as a ruleset
+   ([docs](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)):
+   **Settings** → **Rules** → **Rulesets** → **New ruleset** → **New branch
+   ruleset**; name it `main`; set **Enforcement status** to **Active** (it
+   starts as Disabled); under **Target branches**, **Add a target** → the
+   default branch. Rules: **Restrict deletions** and **Block force pushes**
+   (both on by default), **Require a pull request before merging** (with 0
+   required approvals if you are the only maintainer: you cannot approve
+   your own pull request), and **Require status checks to pass before
+   merging** → add **Verify (tests, build, package, Cloudflare dry run,
+   smoke)** → **Create**. This decides who can deploy, since every push to
+   `main` publishes. Rulesets are documented for public repositories; if
+   they are unavailable to you, classic branch protection (Settings →
+   Branches) offers the same rules.
 7. **Merge the implementation pull request.** The push to `main` runs
    verification, then the first deployment, which creates the `tylerbaum`
    Worker. Watch it under Actions → site.
 8. **Verify workers.dev.** Open the workers.dev address: the homepage,
    About, the résumé, the 404 page. The job summary lists the version.
-9. **Attach the domain** (section 3): Workers & Pages → `tylerbaum` →
-   Settings → Domains & Routes → Add → Custom domain → `tylerbaum.dev`.
+9. **Attach the domain (in Cloudflare)**
+   ([docs](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)):
+   **Workers & Pages** → **Overview** → `tylerbaum` → **Settings** →
+   **Domains & Routes** → **Add** → **Custom Domain** → `tylerbaum.dev` →
+   **Add Custom Domain**. `tylerbaum.dev` must be an active zone in your
+   Cloudflare account, with no existing CNAME record for that hostname.
    Wait for the certificate, then check `https://tylerbaum.dev`.
    Then delete the `RELEASE_SMOKE_URL` variable, so later deployments
    smoke-test the real domain. Optionally disable workers.dev and preview
