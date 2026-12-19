@@ -30,8 +30,10 @@ import Site.Page (Layout (..), Page (..), Site (..))
 import Site.Path
 import Site.Routes
 import Site.Validate (PageProblem (..), activeContent, attributeValues, validatePages)
+import PublicationMode (loadPortfolioSite)
 import System.IO.Unsafe (unsafePerformIO)
 
+import ComingSoonTests (comingSoonTests)
 import ContentTests (contentTests)
 import DossierTests (dossierTests)
 import HomeTests (homeTests)
@@ -52,6 +54,7 @@ main =
       , dossierTests
       , phase05Tests
       , remediationTests
+      , comingSoonTests
       ]
 
 --------------------------------------------------------------------------------
@@ -60,7 +63,7 @@ main =
 -- | The real site, loaded from this repository's @content/@ exactly as the
 -- CLI loads it. Loaded once; a content error fails every test that uses it.
 theSite :: Site
-theSite = unsafePerformIO (loadSite ".")
+theSite = unsafePerformIO (loadPortfolioSite ".")
 {-# NOINLINE theSite #-}
 
 slug :: T.Text -> Slug
@@ -244,7 +247,7 @@ renderTests =
     , testCase "the homepage keeps its approved major sections and hero CTAs" $ do
         let html = htmlOf Home
         forM_ [ "class=\"stage\"", "class=\"stage__art\"", "hero-plate-centre.webp", "hero-plate-left.webp", "hero-plate-right.webp"
-              , "class=\"hero__divider\"", "id=\"top\"", "id=\"black\"", "class=\"feature__code\"", "id=\"selected-work\""
+              , "class=\"hero__divider\"", "id=\"top\"", "id=\"selected-work\""
               , "class=\"project-card\"", "id=\"philosophy\"", "id=\"contact\"" ] $ \frag ->
           assertBool (T.unpack frag) (frag `T.isInfixOf` html)
         forM_ ["href=\"#selected-work\"", "class=\"button button--secondary\" href=\"/about/\""] $ \frag ->

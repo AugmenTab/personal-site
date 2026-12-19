@@ -11,6 +11,8 @@ module Site.Layout
   , NavTarget (..)
   , navItems
   , footerLinks
+  , resumeNote
+  , documentLinkAttributes
   , ContactCopy (..)
   , contactCopy
   ) where
@@ -30,7 +32,7 @@ import Site.Assets qualified as Asset
 import Site.Components (decorativeImage)
 import Site.Page (CopyStatus (..), Layout (..), Page (..), SiteConfig (..))
 import Site.Routes (Route (..), contactId, elementId, mainId, routeUrl)
-import Site.Settings (Settings (..), canonicalUrl, contactDisplay, contactHref, contactKind, contactLabel, contacts)
+import Site.Settings (Publication (..), Settings (..), canonicalUrl, contactDisplay, contactHref, contactKind, contactLabel, contacts)
 
 renderPage :: SiteConfig -> Page -> LBS.ByteString
 renderPage config = renderLazyHTML . pageDocument config
@@ -145,34 +147,55 @@ data NavItem =
       -- new tab)"@.
     }
 
--- | The two link groups either side of the monogram medallion:
+-- | The two link groups either side of the monogram medallion, by
+-- publication mode:
 --
--- > Home  Work  Writing   (monogram)   About  [Resume]  Contact
+-- > ComingSoon:  Home  About            (monogram)   [Resume]  Contact
+-- > Portfolio:   Home  Work  Writing    (monogram)   About  [Resume]  Contact
 --
--- Writing is always present: its index exists even before any article is
--- published (a "Coming soon." page). Resume appears only when a résumé PDF
--- is published, so the navigation never links to a missing file; its
--- visible label is "Resume" (no accent). Contact jumps to the current
--- page's footer.
+-- Work and Writing appear only in the mode that publishes them. In the
+-- Portfolio mode Writing is always present: its index exists even before
+-- any article is published (a "Coming soon." page). Resume appears only
+-- when a résumé PDF is published, so the navigation never links to a
+-- missing file; its visible label is "Resume" (no accent). Contact jumps
+-- to the current page's footer.
 navItems :: SiteConfig -> ([NavItem], [NavItem])
 navItems config =
-  ( [ NavItem "Home" (ToRoute Home) Nothing
-    , NavItem "Work" (ToRoute WorkIndex) Nothing
-    , NavItem "Writing" (ToRoute WritingIndex) Nothing
-    ]
-  , [ NavItem "About" (ToRoute About) Nothing ]
-      <> resumeItem config
-      <> [ NavItem "Contact" (ToFragment contactId) Nothing ]
-  )
+  let
+    home = NavItem "Home" (ToRoute Home) Nothing
+    about = NavItem "About" (ToRoute About) Nothing
+    contact = NavItem "Contact" (ToFragment contactId) Nothing
+  in
+    case settingsPublication (siteSettings config) of
+      ComingSoon ->
+        ( [ home, about ]
+        , resumeItem config <> [ contact ]
+        )
+      Portfolio ->
+        ( [ home
+          , NavItem "Work" (ToRoute WorkIndex) Nothing
+          , NavItem "Writing" (ToRoute WritingIndex) Nothing
+          ]
+        , [ about ] <> resumeItem config <> [ contact ]
+        )
 
 -- | The résumé link, when a résumé PDF is published.
 resumeItem :: SiteConfig -> [NavItem]
 resumeItem config =
-  [ NavItem "Resume" (ToDocument url) (Just resumeNote) | Just url <- [siteResumeUrl config] ]
+  fmap (\url -> NavItem "Resume" (ToDocument url) (Just resumeNote)) (maybe [] pure (siteResumeUrl config))
 
--- | What assistive technology hears after "Resume".
+-- | What assistive technology hears after a résumé link's visible label.
 resumeNote :: T.Text
 resumeNote = "(PDF, opens in a new tab)"
+
+-- | The attributes of a link to a published document (the résumé): it
+-- opens in a new tab with @rel="noopener noreferrer"@, so the new tab gets
+-- no handle on this one and no referrer. (Brigid's typed 'A.rel' takes one
+-- relationship and repeating it emits a second, ignored @rel@ attribute,
+-- so the two tokens are one attribute.)
+documentLinkAttributes :: B.RawURL -> [A.Attribute E.Anchor]
+documentLinkAttributes url =
+  [ A.href url, A.target HTML.Blank, A.customAttribute "rel" "noopener noreferrer" ]
 
 siteHeader :: SiteConfig -> Route -> E.ChildHTML E.Body grandparent
 siteHeader config current =
@@ -191,11 +214,9 @@ siteHeader config current =
 -- | A navigation link. Only a page link can be the current page: Contact
 -- is a section of every page's footer, so it is never current.
 --
--- A document link (the résumé) opens in a new tab: @target="_blank"@ with
--- @rel="noopener noreferrer"@, so the new tab gets no handle on this one
--- and no referrer. Page and fragment links keep the default behaviour.
--- (Brigid's typed 'A.rel' takes one relationship and repeating it emits a
--- second, ignored @rel@ attribute, so the two tokens are one attribute.)
+-- A document link (the résumé) opens in a new tab
+-- ('documentLinkAttributes'). Page and fragment links keep the default
+-- behaviour.
 navLink :: HTML.Class -> HTML.Class -> Route -> NavItem -> E.ChildHTML E.UnorderedList grandparent
 navLink itemClass linkClass current item =
   E.li [ A.class_ itemClass ]
@@ -211,21 +232,26 @@ navLink itemClass linkClass current item =
       case navTarget item of
         ToRoute route -> A.href (routeUrl route) : [ A.aria_current HTML.CurrentPage | route == current ]
         ToFragment fragment -> [ A.href fragment ]
-        ToDocument url -> [ A.href url, A.target HTML.Blank, A.customAttribute "rel" "noopener noreferrer" ]
+        ToDocument url -> documentLinkAttributes url
 
 --------------------------------------------------------------------------------
 -- Footer
 
--- | The footer's site links: the content destinations, without Home (the
--- monogram and the name lead there) or Contact (the footer's own Contact
--- section follows them).
+-- | The footer's site links: the content destinations the publication mode
+-- generates, without Home (the monogram and the name lead there) or
+-- Contact (the footer's own Contact section follows them).
 footerLinks :: SiteConfig -> [NavItem]
 footerLinks config =
-  [ NavItem "Work" (ToRoute WorkIndex) Nothing
-  , NavItem "Writing" (ToRoute WritingIndex) Nothing
-  , NavItem "About" (ToRoute About) Nothing
-  ]
-    <> resumeItem config
+  let
+    sections =
+      case settingsPublication (siteSettings config) of
+        ComingSoon -> []
+        Portfolio ->
+          [ NavItem "Work" (ToRoute WorkIndex) Nothing
+          , NavItem "Writing" (ToRoute WritingIndex) Nothing
+          ]
+  in
+    sections <> [ NavItem "About" (ToRoute About) Nothing ] <> resumeItem config
 
 -- | The Contact section's own copy.
 data ContactCopy =

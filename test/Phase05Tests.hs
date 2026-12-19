@@ -1,7 +1,7 @@
 -- | Phase 05: discovery, information architecture and the shared shell.
 --
 -- As elsewhere, fixture trees go through the real pipeline (load,
--- 'siteFrom', render, and 'buildSite' where files matter), and assertions
+-- 'portfolioSiteFrom', render, and 'buildSite' where files matter), and assertions
 -- inspect the generated output.
 module Phase05Tests (phase05Tests) where
 
@@ -23,7 +23,6 @@ import Site.Assets (allAssets, assetPath)
 import Site.Build
 import Site.Content.Load (ContentError (..), loadContent)
 import Site.Content.Types
-import Site.Definition (siteFrom)
 import Site.Discovery (robotsTxt, sitemapRoutes, sitemapXml)
 import Site.Layout (renderPage)
 import Site.Page (GeneratedFile (..), Page (..), Site (..), SiteConfig (..))
@@ -33,6 +32,7 @@ import Site.Routes
 import Site.Settings
 import Site.Taxonomy
 import Site.Validate (activeContent, attributeValues)
+import PublicationMode (loadPortfolioSite, portfolioSettings, portfolioSiteFrom)
 
 import ContentTests (articleJson, listFiles, projectJson, slugOf, svg, withSource)
 
@@ -88,7 +88,7 @@ strings = Just . Json.toJSON
 withSite :: [(FilePath, BS.ByteString)] -> (FilePath -> Site -> IO a) -> IO a
 withSite files action =
   withSource files $ \root -> do
-    s <- loadSite root
+    s <- loadPortfolioSite root
     action root s
 
 render :: Site -> Route -> T.Text
@@ -98,7 +98,7 @@ render s route =
     _ -> error ("no page for " <> show route)
 
 realSite :: IO Site
-realSite = loadSite "."
+realSite = loadPortfolioSite "."
 
 loadErrors :: [(FilePath, BS.ByteString)] -> IO [ContentError]
 loadErrors files = withSource files $ \root -> either id (const []) <$> loadContent root
@@ -245,7 +245,9 @@ workIndexTests =
             home = render s Home
         assertBool "index modifier" ("work__list--index" `T.isInfixOf` work)
         assertBool "index has no home modifier" (not ("work__list--home" `T.isInfixOf` work))
-        assertBool "home modifier" ("work__list work__list--home work__list--count-2" `T.isInfixOf` home)
+        -- three featured cards: Black is an ordinary card since the launch
+        -- removed the hard-coded Black teaser (it was two beside the teaser)
+        assertBool "home modifier" ("work__list work__list--home work__list--count-3" `T.isInfixOf` home)
         assertBool "home has no index modifier" (not ("work__list--index" `T.isInfixOf` home))
     ]
 
@@ -368,10 +370,10 @@ resumeTests =
         withSource (project "demo" []) $ \root -> do
           let out = root </> "dist"
               config = BuildConfig { sourceRoot = root, outputDir = out }
-          _ <- loadSite root >>= buildSite config
+          _ <- loadPortfolioSite root >>= buildSite config
           before <- listFiles out
           BS.writeFile (root </> "content/resume.pdf") "not a pdf"
-          result <- try (loadSite root >>= buildSite config)
+          result <- try (loadPortfolioSite root >>= buildSite config)
           case result of
             Left (InvalidContent _) -> pure ()
             Left other -> assertFailure (show other)
@@ -505,10 +507,10 @@ settingsTests =
     , testCase "configured LinkedIn and Email render as single controls, in a fixed order" $ do
         result <- loadContent "."
         content <- either (\e -> assertFailure (concatMap show e) >> pure emptyContent) pure result
-        let s = siteFrom content
-            settings = ownerSettings { settingsContacts = [Email "name@example.com", GitHub "AugmenTab", LinkedIn "some-profile"] }
+        let s = portfolioSiteFrom content
+            settings = portfolioSettings { settingsContacts = [Email "name@example.com", GitHub "AugmenTab", LinkedIn "some-profile"] }
             config = (siteConfig s) { siteSettings = settings }
-            home = TE.decodeUtf8 (LBS.toStrict (renderPage config (Home.page config (Home.homeContent content))))
+            home = TE.decodeUtf8 (LBS.toStrict (renderPage config (Home.page config (Home.homeContent Portfolio content))))
             about = TE.decodeUtf8 (LBS.toStrict (renderPage config (About.page config)))
             section = between "id=\"contact\"" "</section>" home
             expected = ["https://github.com/AugmenTab", "https://www.linkedin.com/in/some-profile/", "mailto:name@example.com"]
@@ -537,7 +539,7 @@ settingsTests =
           assertBool (T.unpack kind) (("images/icon-" <> T.unpack kind <> ".svg") `elem` map assetPath allAssets)
           assertBool (T.unpack kind) (("url(\"../images/icon-" <> kind <> ".svg\")") `T.isInfixOf` css)
     , testCase "invalid settings are reported as a build failure naming the file" $
-        -- loadSite runs settingsProblems on the compiled settings before
+        -- loadPortfolioSite runs settingsProblems on the compiled settings before
         -- loading anything; this is the message the CLI prints.
         show (InvalidSettings ["settingsOrigin \"http://x\" must start with https://"])
           @?= "Build failed: invalid site settings (src/Site/Settings.hs):\n  - settingsOrigin \"http://x\" must start with https://\n"
@@ -607,7 +609,7 @@ discoveryTests =
     , testCase "the build writes both files, byte-identically on every run, and no sources" $
         withSite (project "one" [("featured_order", Just (Json.Number 1))] <> article "post" "published") $ \root s -> do
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "a" } s
-          s' <- loadSite root
+          s' <- loadPortfolioSite root
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "b" } s'
           a <- listFiles (root </> "a")
           forM_ ["sitemap.xml", "robots.txt"] $ \f -> do

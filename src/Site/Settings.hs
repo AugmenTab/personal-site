@@ -13,6 +13,9 @@ module Site.Settings
     Settings (..)
   , ownerSettings
   , settingsProblems
+    -- * Publication mode
+  , Publication (..)
+  , publicationName
     -- * Origin and canonical URLs
   , canonicalUrl
   , absoluteUrl
@@ -51,13 +54,47 @@ data Settings =
     , settingsContacts :: [Contact]
       -- ^ Verified contact destinations. Each kind at most once; they are
       -- always shown in the order GitHub, LinkedIn, Email.
+    , settingsPublication :: Publication
+      -- ^ Which parts of the site are generated (see 'Publication').
     }
+
+-- | What the generator publishes. The mode decides which pages, assets and
+-- media exist in the output at all, not what is hidden: a page the mode
+-- withholds has no route, no output file, no link and no sitemap entry,
+-- and the build's link check rejects any link to it.
+--
+-- The content sources stay in the repository in both modes. The repository
+-- is public, so withholding a page from the site does not make its source
+-- or history confidential.
+data Publication
+  = ComingSoon
+    -- ^ The minimal launch: the homepage (hero and a Coming Soon section),
+    -- About, the résumé, the 404 document, the sitemap and robots.txt.
+    -- No Work or Writing pages, project or article media, or the Work
+    -- index's script.
+  | Portfolio
+    -- ^ Everything published in @content/@: the Work index and one dossier
+    -- per published project, the Writing index and its articles, their
+    -- media, and the homepage's Selected Work, Engineering Philosophy and
+    -- Writing preview.
+  deriving (Eq, Show)
+
+-- | The mode's name as written in documentation and reports.
+publicationName :: Publication -> T.Text
+publicationName publication =
+  case publication of
+    ComingSoon -> "ComingSoon"
+    Portfolio -> "Portfolio"
 
 -- | The site's settings.
 --
 -- To add a contact destination once it is verified, add it to the list,
 -- e.g. @LinkedIn "your-profile-slug"@ or @Email "name\@example.com"@ (the
 -- address must already receive mail). See README "Site configuration".
+--
+-- 'settingsPublication' is the production publication mode. Returning to
+-- the full portfolio is the one-line change to 'Portfolio' here, reviewed
+-- like any other change (README "Publication mode").
 ownerSettings :: Settings
 ownerSettings =
   Settings
@@ -70,6 +107,7 @@ ownerSettings =
         , LinkedIn "thebaum"
         , Email "tyler.baum@protonmail.com"
         ]
+    , settingsPublication = ComingSoon
     }
 
 -- | A verified way to reach the owner. Each constructor holds only the

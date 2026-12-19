@@ -38,11 +38,11 @@ import Brigid.Types qualified as B
 import Site.Build
 import Site.Content.Load (ContentError (..), loadContent)
 import Site.Content.Types
-import Site.Definition (siteFrom)
 import Site.Layout (pageDocument, renderPage)
 import Site.Page (Page (..), Site (..))
 import Site.Routes
 import Site.Validate (PageProblem (..))
+import PublicationMode (loadPortfolioSite, portfolioSiteFrom)
 
 import ContentTests (projectJson, readTree, slugOf, svg, withSource)
 
@@ -249,7 +249,7 @@ quoteTests =
     , testCase "they render inside their attributes, adding none, and parse back to the original" $
         forM_ [(quotedSummary, quotedAlt), (punctuation, punctuation)] $ \(summary, alt) ->
           withSource (demoFiles summary alt alt) $ \root -> do
-            s <- siteFrom <$> loadOk root
+            s <- portfolioSiteFrom <$> loadOk root
             html <- renderBoth s (WorkDetail (slugOf "demo"))
             _ <- oneTag "meta" "name" "description" ["name", "content"] html
             lookup "content" . tagAttrs =<< headMay (tagsWith "meta" "name" "description" html) @?=? summary
@@ -267,14 +267,14 @@ quoteTests =
             noHandlers work
     , testCase "an article summary with quotes stays inside the meta description" $
         withSource (articleFiles "quoted" quotedSummary (Just "2026-11-01")) $ \root -> do
-          s <- siteFrom <$> loadOk root
+          s <- portfolioSiteFrom <$> loadOk root
           html <- renderBoth s (WritingArticle (slugOf "quoted"))
           _ <- oneTag "meta" "name" "description" ["name", "content"] html
           lookup "content" . tagAttrs =<< headMay (tagsWith "meta" "name" "description" html) @?=? quotedSummary
           noHandlers html
     , testCase "an injected attribute stays part of the original value (site pipeline)" $
         withSource (demoFiles injection injection injection) $ \root -> do
-          s <- siteFrom <$> loadOk root
+          s <- portfolioSiteFrom <$> loadOk root
           html <- renderBoth s (WorkDetail (slugOf "demo"))
           -- (the summary is also shown as body text, where a literal quote is
           -- harmless; what matters is that no tag gains an attribute)
@@ -298,7 +298,7 @@ quoteTests =
     , testCase "the build still refuses the injection outright (defence in depth, fails closed)" $
         withSource (demoFiles injection "A diagram" "A hero") $ \root -> do
           let out = root </> "dist"
-          result <- try (loadSite root >>= buildSite BuildConfig {sourceRoot = root, outputDir = out})
+          result <- try (loadPortfolioSite root >>= buildSite BuildConfig {sourceRoot = root, outputDir = out})
           case result of
             Left (InvalidPages problems) ->
               assertBool (show problems) (not (null [ () | ActiveContent _ _ <- problems ]))
@@ -308,7 +308,7 @@ quoteTests =
     , testCase "ordinary quoted content builds, and site check accepts it" $
         withSource (demoFiles quotedSummary quotedAlt quotedAlt) $ \root -> do
           let config = BuildConfig {sourceRoot = root, outputDir = root </> "dist"}
-          s <- loadSite root
+          s <- loadPortfolioSite root
           _ <- checkSite config s
           _ <- buildSite config s
           files <- readTree (root </> "dist")
@@ -373,8 +373,8 @@ dateTests =
               <> articleFiles "older" "A." (Just "2023-12-31")
               <> articleFiles "undated" "A." Nothing )
           $ \root -> do
-            first <- siteFrom <$> loadOk root
-            second <- siteFrom <$> loadOk root
+            first <- portfolioSiteFrom <$> loadOk root
+            second <- portfolioSiteFrom <$> loadOk root
             index <- renderBoth first WritingIndex
             again <- renderBoth second WritingIndex
             index @?= again
@@ -386,11 +386,11 @@ dateTests =
           let out = root </> "dist"
               config = BuildConfig {sourceRoot = root, outputDir = out}
               json = root </> "content/writing/dated/article.json"
-          _ <- loadSite root >>= buildSite config
+          _ <- loadPortfolioSite root >>= buildSite config
           before <- readTree out
           original <- BS.readFile json
           BS.writeFile json (TE.encodeUtf8 (T.replace "2026-02-28" "2026-02-31" (TE.decodeUtf8 original)))
-          result <- try (loadSite root >>= buildSite config)
+          result <- try (loadPortfolioSite root >>= buildSite config)
           case result of
             Left (InvalidContent _) -> pure ()
             Left other -> assertFailure ("unexpected error: " <> show other)

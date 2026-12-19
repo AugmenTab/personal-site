@@ -2,7 +2,7 @@
 -- layouts.
 --
 -- As elsewhere, fixture trees go through the real pipeline (load,
--- 'siteFrom', render, and 'buildSite' where files matter), and assertions
+-- 'portfolioSiteFrom', render, and 'buildSite' where files matter), and assertions
 -- inspect the generated HTML.
 module DossierTests (dossierTests) where
 
@@ -24,11 +24,10 @@ import Site.Build
 import Site.Content.Load (ContentError (..), HeroSizePolicy (..), defaultHeroSizePolicy, loadContent, loadContentWith)
 import Site.Content.Markdown (inlineText)
 import Site.Content.Types
-import Site.Definition (siteFrom)
 import Site.Layout (renderPage)
 import Site.Page (Layout (..), Page (..), Site (..))
-import Site.Pages.Home (BlackExample (..), blackExample)
 import Site.Routes
+import PublicationMode (loadPortfolioSite, portfolioSiteFrom)
 
 import ContentTests (listFiles, projectJson, slugOf, svg, withSource)
 
@@ -150,7 +149,7 @@ render files =
     case result of
       Left errs -> assertFailure (concatMap show errs) >> error "unreachable"
       Right content -> do
-        let s = siteFrom content
+        let s = portfolioSiteFrom content
         case filter ((== WorkDetail (slugOf "demo")) . pageRoute) (sitePages s) of
           [p] -> pure (p, TE.decodeUtf8 (LBS.toStrict (renderPage (siteConfig s) p)))
           _ -> assertFailure "demo page not generated" >> error "unreachable"
@@ -217,9 +216,12 @@ realContentTests =
         assertBool (show files) (not (any (\f -> any (`isInfixOf` f) ["stand-in", "standin", "stand_in"]) files))
         result <- loadContent "."
         either (assertFailure . concatMap show) (\c -> contentWarnings c @?= []) result
-    , testCase "the Black excerpts are the verified programs: the accepted one is the homepage's" $ do
+    , testCase "the Black excerpts are the verified programs" $ do
+        -- AugmenTab/black@c1a45af:white/test/conformance/NominalRecord.blk,
+        -- an accepted conformance case (formerly also the homepage teaser's
+        -- excerpt, which the launch removed; the text is pinned here instead).
         accepted <- readText "content/projects/black/examples/NominalRecord.blk"
-        T.stripEnd accepted @?= T.stripEnd (exampleSource blackExample)
+        T.stripEnd accepted @?= T.stripEnd verifiedNominalRecord
         rejected <- readText "content/projects/black/examples/CastUnresolved.blk"
         -- CAST_UNPROVEN at 8:12 (the conformance MANIFEST): line 8 is `narrow x = cast x`,
         -- and column 12 is the `cast`.
@@ -283,7 +285,7 @@ layoutTests =
         has html "</span>\n</code></pre>"
         hasNot html "<script>"
         withSource fullFiles $ \root -> do
-          s <- loadSite root
+          s <- loadPortfolioSite root
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "dist" } s
           files <- listFiles (root </> "dist")
           assertBool (show files) (not (any ("Example.hs" `isInfixOf`) files))
@@ -477,7 +479,7 @@ heroTests =
             forM_ ["content/projects/demo/project.json: field \"hero\": image \"hero.webp\" is 0.00 MiB (150 bytes), over the 0.00 MiB (100 bytes) budget (accepted up to 0.00 MiB (200 bytes))"] $ \needle ->
               assertBool (show (contentWarnings c)) (any (needle `isInfixOf`) (contentWarnings c))
             -- and the site carries the warning to the CLI
-            siteWarnings (siteFrom c) @?= contentWarnings c
+            siteWarnings (portfolioSiteFrom c) @?= contentWarnings c
         atCeiling <- loadWith small (files 200)
         either (assertFailure . concatMap show) (const (pure ())) atCeiling
         overCeiling <- loadWith small (files 201)
@@ -498,12 +500,12 @@ heroTests =
     , testCase "a hero over the ceiling fails the build and leaves the previous output in place" $
         withSource (demo "## A\n" []) $ \root -> do
           let out = root </> "dist"
-          s <- loadSite root
+          s <- loadPortfolioSite root
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = out } s
           before <- listFiles out
           BS.writeFile (root </> dir </> "project.json") (projectJson "demo" [hero [("src", "hero.webp"), ("alt", "x")]])
           BS.writeFile (root </> dir </> "hero.webp") (BS.replicate (8 * 1024 * 1024 + 1) 0)
-          result <- try (loadSite root >>= buildSite BuildConfig { sourceRoot = root, outputDir = out })
+          result <- try (loadPortfolioSite root >>= buildSite BuildConfig { sourceRoot = root, outputDir = out })
           case result of
             Left (InvalidContent _) -> pure ()
             Left other -> assertFailure ("unexpected " <> show other)
@@ -539,7 +541,7 @@ sidebarTests =
         (_, html) <- render (demo "## Only\n" [sections [("only", layout "overview" [("sidebar", Json.Bool False)])]])
         hasNot html "project-nav__sections"
     , testCase "every real project's sidebar matches its sections" $ do
-        s <- loadSite "."
+        s <- loadPortfolioSite "."
         projects <- realProjects
         forM_ projects $ \p -> do
           page <- case [ pg | pg <- sitePages s, pageRoute pg == WorkDetail (projectSlug p) ] of { [pg] -> pure pg; _ -> assertFailure "no page" >> error "unreachable" }
@@ -567,12 +569,12 @@ publicationTests =
               ]
             sectionsJson = sections [("pipeline", layout "wide-exhibit" [("artifact", imageArtifact "diagram" "pipeline.svg")])]
         withSource (files "draft") $ \root -> do
-          s <- loadSite root
+          s <- loadPortfolioSite root
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "dist" } s
           out <- listFiles (root </> "dist")
           assertBool (show out) (not (any ("demo" `isInfixOf`) out))
         withSource (files "published") $ \root -> do
-          s <- loadSite root
+          s <- loadPortfolioSite root
           _ <- buildSite BuildConfig { sourceRoot = root, outputDir = root </> "dist" } s
           out <- listFiles (root </> "dist")
           forM_ ["media/projects/demo/hero.webp", "media/projects/demo/pipeline.svg", "work/demo/index.html"] $ \f ->
@@ -582,4 +584,26 @@ publicationTests =
           [ (dir </> "project.json", projectJson "demo" [("publication_status", Just "draft"), hero [("src", "missing.webp"), ("alt", "x")]])
           , (dir </> "body.md", "") ]
           (dir </> "project.json") ["\"missing.webp\" does not exist"]
+    ]
+
+-- | @white/test/conformance/NominalRecord.blk@ from the Black repository at
+-- @c1a45af@, listed in that suite's MANIFEST as an @accept@ case.
+verifiedNominalRecord :: T.Text
+verifiedNominalRecord =
+  T.unlines
+    [ "module NominalRecord"
+    , "  ( main"
+    , "  )"
+    , ""
+    , "-- Spec section 7: nominality applies to structural records. Construction,"
+    , "-- projection, update and record patterns keep the nominal identity."
+    , "nominal type Position = { x :: UInt8, y :: UInt8 }"
+    , ""
+    , "swap :: Position -> Position"
+    , "swap position = position { x = position.y, y = position.x }"
+    , ""
+    , "main :: UInt8 -> UInt8"
+    , "main v ="
+    , "  case swap (Position { x = v, y = 9 }) of"
+    , "    Position { y } -> y"
     ]
